@@ -1,0 +1,211 @@
+*purr.txt*  Local code review in Neovim
+
+                                                                       *purr*
+purr reviews uncommitted changes, a branch or a GitHub PR in the checkout you
+have open: in the real files with the diff drawn over them, or in a diff tab.
+Comment inline, ask Claude on the side, hand the comments to an agent or post
+them to GitHub. An optional AI guide (`.purr/<key>/guide.json`) adds an
+overview, a reading order in sections and findings.
+
+1. Start                                  |purr-start|
+2. Real files (primary)                   |purr-real-files|
+3. The Purr panel                         |purr-panel|
+4. The diff tab (secondary)               |purr-diff-tab|
+5. Commands                               |purr-commands|
+6. Comments and agents                    |purr-comments|
+7. The guide                              |purr-guide|
+8. Setup                                  |purr-setup|
+
+Requires Neovim >= 0.10 and git; `gh` (logged in) for PRs and posting; the
+`claude` CLI (your own login) for chats. purr handles no credentials.
+`:checkhealth purr` shows what purr found.
+
+==============================================================================
+1. Start                                                         *purr-start*
+
+:Purr [target]                                                         *:Purr*
+    Start a review session in the current checkout. Targets:
+      (none)            uncommitted changes (staged, unstaged, untracked);
+                        on a clean tree, the current branch
+      123  #123  owner/repo#123  <PR URL>
+                        a PR (expected to be checked out: `gh pr checkout`)
+      <branch>          a local branch against the default branch
+      --base <ref>      override the base of a branch or no-argument review
+    Opens the first file in review order in the current window, with the
+    overlay on, and the Purr panel on the right (`files`; `overview` for a
+    PR). With a session open, `:Purr` goes back to the current file.
+
+Data lives in `<top>/.purr/<key>/` (`changes`, `branch-<slug>`, `pr-<n>`),
+excluded from git: `target.json`, `review.json`, `comments.md`, `threads/`,
+and `guide.json` if a guide producer wrote one.
+
+==============================================================================
+2. Real files (primary)                                     *purr-real-files*
+
+The layout is your own explorer on the left, the code in the middle and the
+Purr panel on the right. Any buffer of a changed file gets the overlay,
+however it was opened: added lines tinted, removed lines as virtual lines
+above where they were, comments and findings as boxes under their last line,
+a sign on lines with a chat. Removed files open as read-only `git show`
+buffers.
+
+Review order is file order (the directory tree); with a guide `files[]`
+order; with guide `sections`, next/prev step through the sections' hunks in
+reading order, the section's number, title, why and check shown above the
+hunk. The echo line reads `purr 3/9 · path · M +42 −7 · ✓`
+(`purr §2 4/10 …` in sections).
+
+Keys, buffer-local on changed files while the session is open
+(`setup({ file_keys = … })` renames them):          *purr-file-keys*
+
+  <leader>rn        next file (or section hunk) in review order   |:Purr-next|
+  <leader>rp        previous one                                  |:Purr-prev|
+  <leader>rv        toggle viewed (file, or section), open the next unviewed
+  <leader>rd        overlay on / off for all buffers
+  <leader>rc        comment on the line, or the selection (visual)
+  <leader>rC        comment on the file
+  <CR>              on a line with a comment/finding box: open its float;
+                    elsewhere <CR> does what it did
+  <leader>rh        collapse the boxes on the line to one line each, or
+                    expand them again                        |:Purr-collapse|
+  <leader>rH        collapse all boxes (expand them when all are collapsed)
+  <leader>ra        ask Claude about the line or selection
+  <leader>rA        same, with the stronger model
+  ]n                next comment or finding in this file
+  [n                previous comment or finding in this file
+  <leader>ro        the Overview in the panel
+  <leader>rD        the diff tab at this file and line
+  <leader>r<Tab>    show / hide the Purr panel
+
+A comment on a real line anchors to the head side; on a removed (virtual)
+line to the base side. When both are possible purr asks.
+
+==============================================================================
+3. The Purr panel                                                 *purr-panel*
+
+One split on the right (`panel_width`, `winfixwidth`) with one view at a
+time; its statusline shows `files overview chat`.
+
+  files      the review list in review order: status letter, ✓ viewed,
+             comment/finding counts, the current file highlighted. With guide
+             sections: the sections under "To read" / "Skim or trust", each
+             with its files, the current section highlighted. <CR> opens the
+             file, or the section's first hunk, in the middle window.
+  overview   the Overview: target header, AI overview, decisions, findings,
+             flows, the sections (TO READ / SKIM OR TRUST), the description
+             (folded with a guide) and your open comments. <CR> on a section,
+             a finding, a flow step or a comment opens it in the code window.
+  chat       the chat with Claude (|purr-chat|).
+
+In the panel <Tab> cycles the views, q hides it, R refreshes.
+
+==============================================================================
+4. The diff tab (secondary)                                   *purr-diff-tab*
+
+`:Purr diff` opens a tab with purr's file tree on the left and one diff of
+every file in the middle, for an overview of the whole change, removed files
+and renames. With guide sections the diff is grouped by section (O toggles
+file order). Treesitter colours the diff where a parser is installed, with
+word diff on changed line pairs. q closes the tab and returns to the real
+file.
+
+Keys in the diff (`setup({ keys = … })` renames them):    *purr-diff-keys*
+
+  ]  [              next / previous hunk
+  }  {              next / previous file (section header in guide order)
+  ]n  [n            next / previous comment or finding
+  r                 toggle viewed (file, or section) and jump to the next
+  c                 comment on the line, or the selection (visual)
+  C                 comment on the file
+  <CR>              open the comments/findings float; on a header, fold
+  a  A              ask Claude (stronger model with A)
+  gd gD gI gr gy K  jump to the real file here and run the key there
+  gf                open the real file at this line (<C-o> comes back)
+  O                 file order / guide order (guide with sections)
+  <Tab>             show / hide the chat split
+  <C-c>             cancel the running chat answer
+  o                 the Overview
+  s                 unified / side-by-side
+  y                 copy the open comments as markdown
+  x  X              collapse / expand the boxes on the line; all boxes
+  S                 submit the review to GitHub (PR targets)
+  R                 refresh: re-diff, reload guide and review
+  ?                 help float with these keys
+  q                 close the diff tab (the session stays)
+
+Comment float: <C-t> cycles the type (issue, suggestion, question, note,
+praise), <C-s> or :w saves, q or <Esc> cancels. The list float (<CR> on a
+box): e edit, d delete, x resolve; on an AI finding p makes it your comment
+and x dismisses it; a asks Claude about it; q closes.
+
+==============================================================================
+5. Commands                                                   *purr-commands*
+
+:Purr next                                                        *:Purr-next*
+:Purr prev                                                        *:Purr-prev*
+    Next / previous file (or section hunk) in review order, from any window.
+:Purr viewed     Toggle viewed, open the next unviewed file or section.
+:Purr overlay    Overlay on / off for all buffers.
+:[range]Purr comment[!]   Comment on the line or range; ! on the file.
+:[range]Purr ask[!] [question]                                   *purr-chat*
+    Ask Claude about the line or range, in the panel's chat. ! uses the
+    stronger model. Type below the answer and :w (or <C-s>) to follow up;
+    <C-c> stops. A fresh read-only `claude -p` per thread, `--resume` after.
+:Purr chat       Show / hide the chat in the panel.
+:Purr threads    The chats in the quickfix list.
+:Purr overview   The Overview in the panel.
+:Purr panel [files|overview|chat]   Show that view, or show / hide the panel.
+:Purr diff       Open or focus the diff tab at the current file and line.
+:Purr collapse[!]                                             *:Purr-collapse*
+    Collapse the comment and finding boxes on the line to one line each,
+    or expand them when they are collapsed; ! does it for every box.
+    Both views share it; it lasts for the session.
+:Purr comments   The open comments in the quickfix list.
+:Purr submit     Post the review to GitHub (PR targets): edit the body,
+                <Tab> cycles Approve / Comment / Request changes.
+:Purr refresh    Re-diff, reload the guide and review.json.
+:Purr clean      Delete `.purr/<key>/` after a confirm.
+:Purr close      End the session: overlays and keys off, panel and tab closed.
+
+==============================================================================
+6. Comments and agents                                        *purr-comments*
+
+Every change rewrites `.purr/<key>/comments.md` with the open comments, for an
+agent to read. The CLI (`bin/purr`, put it on PATH) runs in the checkout:
+
+  purr dir [target]                 print .purr/<key>
+  purr validate [target]            validate the guide; errors exit 1
+  purr comments [target] [--json]   print the open comments
+  purr resolve <id> [note] [--target t]   resolve a comment with a note
+  purr clean [target]               remove .purr/<key>
+
+A resolved comment shows dimmed with the agent's note under it. The skills in
+`skills/` (`purr-guide`, `purr-address`) drive this from Claude Code; any
+other tool can follow `docs/agents.md` in the purr repository.
+
+==============================================================================
+7. The guide                                                     *purr-guide*
+
+`.purr/<key>/guide.json`, written by any tool, read only by purr: a summary,
+diagram, decisions, flows, `sections` (reading order across files, most
+important first, numbered along the request flow), per-file tiers and notes,
+and findings shown inline (p promotes one to your comment, x dismisses it).
+An invalid guide is reported (`path.to.field: message`) and ignored. The
+format is in `docs/agents.md` in the purr repository; check a guide with
+`purr validate`.
+
+==============================================================================
+8. Setup                                                         *purr-setup*
+
+>lua
+  require("purr").setup({
+    file_keys = { next = "<leader>rn" },   -- rename real-file keys
+    keys = { viewed = "r" },               -- rename diff-tab keys
+    code_keys = { "gd", "gD", "gI", "gr", "gy", "K" },
+    tree_width = 32, panel_width = 50,
+    model = "sonnet", strong_model = "opus", claude = "claude",
+  })
+<
+setup() is optional.
+
+ vim:tw=78:ts=8:ft=help:norl:

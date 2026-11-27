@@ -1,0 +1,785 @@
+-- Chats: a read-only `claude -p` session per anchor, streamed into the Purr panel's `chat` view (or a split in the
+-- diff tab), saved under threads/, marked on its lines in both views.
+local store = require("purr.store")
+
+local M = {}
+
+M.ns = vim.api.nvim_create_namespace("purr.threads") -- extmarks: threads on their lines
+M.LIST_TITLE = "purr: chat threads"
+M.MAX_TURNS = 8
+-- Read-only: these are the only tools the session gets (no shell, edits or web).
+M.TOOLS = "Read,Grep,Glob"
+M.YOU, M.CLAUDE = "## You", "## Claude"
+
+M.RULES = table.concat({
+  "You answer a code reviewer's questions about one part of a change under review.",
+  "The change is checked out in the current directory; read files there when you need them.",
+  "Answer about the selected code first. Cite file:line for what you rely on.",
+  "Keep it short. Say plainly when something is a guess.",
+  "When asked for a better way, give a short code sketch.",
+  "You can only read and search files: you cannot edit, run commands or use the network.",
+}, " ")
+
+local function purr() return require("purr") end
+local function notify(msg, level) purr().notify(msg, level) end
+
+-- Pure parts ---------------------------------------------------------------------
+
+--- "file:start-end" ("file:line" for one line), " (base)" for the base side.
+function M.where(a)
+  return ("%s:%d%s%s"):format(a.file, a.startLine, a.endLine > a.startLine and ("-" .. a.endLine) or "",
+    a.side == "base" and " (base)" or "")
+end
+
+--- "T<n>" one past the highest id in `list`.
+function M.next_id(list)
+  local n = 0
+  for _, t in ipairs(list) do n = math.max(n, tonumber(t.id:match("^T(%d+)$")) or 0) end
+  return "T" .. (n + 1)
+end
+
+--- One line naming the target, for the first prompt without a guide.
+function M.target_line(t)
+  if t.kind == "pr" then return ("Pull request #%s: %s"):format(t.number, t.title or "") end
+  if t.kind == "branch" then return ("Branch %s against %s"):format(t.branch, t.baseRef or t.base) end
+  return "Uncommitted changes" .. (t.branch and (" on " .. t.branch) or "")
+end
+
+local function overlaps(x, side, a)
+  if not x.file or x.fileLevel or x.file ~= a.file or (x.side or "head") ~= a.side then return false end
+  return x.line <= a.endLine and (x.endLine or x.line) >= a.startLine
+end
+
+--- The guide findings and open comments on the anchored lines.
+function M.on_anchor(guide, comments, a)
+  local fs = vim.tbl_filter(function(f) return overlaps(f, f.side, a) end, guide and guide.findings or {})
+  local cs = vim.tbl_filter(function(c) return c.status ~= "resolved" and overlaps(c, c.side, a) end, comments or {})
+  return fs, cs
+end
+
+local function loc(x)
+  return ("%s:%d%s%s"):format(x.file, x.line, x.endLine and ("-" .. x.endLine) or "", x.side == "base" and " (base)" or "")
+end
+
+--- The first prompt of a thread: the guide's summary and the file's
+--- guide entry (else the target line), the findings and comments on the
+--- anchored lines, the anchor with its selected lines, and the question.
+--- Nothing else. ctx = { target, guide?, entry?, findings, comments, anchor,
+--- selection (list), question }.
+function M.prompt(ctx)
+  local out = {}
+  local function add(s) table.insert(out, s) end
+  local g, e, a = ctx.guide, ctx.entry, ctx.anchor
+  if g then
+    add("Summary of the change (from the review guide):")
+    add(g.summary)
+    if e and (e.summary or e.check) then
+      add("")
+      add(("About %s (%s):"):format(e.path, e.tier or "read"))
+      if e.summary then add(e.summary) end
+      if e.check then add("Check: " .. e.check) end
+    end
+  else
+    add("Under review: " .. M.target_line(ctx.target))
+  end
+  add("")
+  if #(ctx.findings or {}) > 0 then
+    add("Findings of the review on these lines:")
+    for _, f in ipairs(ctx.findings) do
+      add(("- %s %s (%s%s) at %s: %s"):format(f.id, f.title, f.severity,
+        f.confidence and (", " .. f.confidence) or "", loc(f), f.body))
+      if f.suggestion and f.suggestion ~= "" then add("  Suggestion: " .. f.suggestion:gsub("\n", "\n    ")) end
+    end
+    add("")
+  end
+  if #(ctx.comments or {}) > 0 then
+    add("The reviewer's comments on these lines:")
+    for _, c in ipairs(ctx.comments) do
+      add(("- %s %s at %s: %s"):format(c.id, c.type or "note", loc(c), (c.body or ""):gsub("\n", "\n  ")))
+    end
+    add("")
+  end
+  local head = "Selected code: " .. M.where(a)
+  if a.side == "base" then
+    head = head .. (" (old code, at %s; it is not in the checkout)"):format((ctx.target.base or ""):sub(1, 12))
+  end
+  add(head)
+  add("```")
+  local width = #tostring(a.endLine)
+  for i, l in ipairs(ctx.selection) do add(("%" .. width .. "d  %s"):format(a.startLine + i - 1, l)) end
+  add("```")
+  add("")
+  add("Question: " .. ctx.question)
+  return table.concat(out, "\n")
+end
+
+--- The `claude` command line. opts: { model, resume = session id | nil, cmd? }.
+--- The prompt goes on stdin.
+function M.args(opts)
+  local a = { opts.cmd or "claude", "-p",
+    "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+    "--model", opts.model, "--max-turns", tostring(M.MAX_TURNS),
+    -- read-only tools; user settings only (no hooks or MCP from the checkout's
+    -- .claude/ or .mcp.json); no MCP servers at all; no skills or commands
+    "--tools", M.TOOLS, "--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands",
+    "--append-system-prompt", M.RULES }
+  if opts.resume then vim.list_extend(a, { "--resume", opts.resume }) end
+  return a
+end
+
+--- A stream-json parser. `p.feed(data)` takes stdout as it arrives and
+--- returns events; `p.finish()` flushes a last unterminated line. Events:
+---   { kind = "session", id }                   (from the init message)
+---   { kind = "text", text }                    (answer text, streamed)
+---   { kind = "tool", name, input }             (a tool call, for progress)
+---   { kind = "result", session_id, usage, cost, turns, error?, text? }
+function M.parser()
+  local p = { rest = "", deltas = false, had_text = false, sep = false }
+  local function text(t, out)
+    if t == "" then return end
+    if p.sep then t, p.sep = "\n\n" .. t, false end
+    p.had_text = true
+    table.insert(out, { kind = "text", text = t })
+  end
+  function p.line(line, out)
+    local ok, ev = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
+    if not ok or type(ev) ~= "table" then return end
+    if ev.type == "system" and ev.subtype == "init" then
+      table.insert(out, { kind = "session", id = ev.session_id })
+    elseif ev.type == "stream_event" and type(ev.event) == "table" then
+      local e = ev.event
+      if e.type == "content_block_start" and e.content_block and e.content_block.type == "text" then
+        p.sep = p.had_text
+      elseif e.type == "content_block_delta" and e.delta and e.delta.type == "text_delta" then
+        p.deltas = true
+        text(e.delta.text or "", out)
+      end
+    elseif ev.type == "assistant" and ev.message and not ev.parent_tool_use_id then
+      for _, b in ipairs(ev.message.content or {}) do
+        if b.type == "tool_use" then
+          table.insert(out, { kind = "tool", name = b.name, input = b.input or {} })
+        elseif b.type == "text" and not p.deltas then
+          p.sep = p.had_text
+          text(b.text or "", out)
+        end
+      end
+    elseif ev.type == "result" then
+      local err
+      if ev.is_error then
+        err = (ev.errors and #ev.errors > 0 and table.concat(ev.errors, "; ")) or ev.result or ev.subtype or "error"
+      end
+      -- total_cost_usd adds up the whole session when resumed; this run's
+      -- cost is in model_usage_since_last_result when the CLI sends it.
+      local cost
+      for _, m in pairs(type(ev.model_usage_since_last_result) == "table" and ev.model_usage_since_last_result or {}) do
+        if type(m) == "table" and type(m.costUSD) == "number" then cost = (cost or 0) + m.costUSD end
+      end
+      table.insert(out, { kind = "result", session_id = ev.session_id, usage = ev.usage or {},
+        cost = cost or ev.total_cost_usd, turns = ev.num_turns, error = err,
+        text = type(ev.result) == "string" and ev.result or nil })
+    end
+  end
+  function p.feed(data)
+    local out = {}
+    p.rest = p.rest .. (data or "")
+    while true do
+      local nl = p.rest:find("\n", 1, true)
+      if not nl then break end
+      local line = p.rest:sub(1, nl - 1)
+      p.rest = p.rest:sub(nl + 1)
+      p.line(line, out)
+    end
+    return out
+  end
+  function p.finish()
+    local out = {}
+    if vim.trim(p.rest) ~= "" then p.line(p.rest, out) end
+    p.rest = ""
+    return out
+  end
+  return p
+end
+
+--- The token usage to keep from a result event. `input` counts every input
+--- token (new, cache writes, cache reads); `cached` the cache reads alone.
+function M.usage(res)
+  local u = res.usage or {}
+  local cached = u.cache_read_input_tokens or 0
+  return { input = (u.input_tokens or 0) + cached + (u.cache_creation_input_tokens or 0), cached = cached,
+    output = u.output_tokens or 0, cost = res.cost, turns = res.turns }
+end
+
+local function thousands(n)
+  local s = tostring(math.floor(n))
+  return (s:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
+end
+
+--- "tokens: 12,345 in (9,000 cached) · 456 out · $0.0123 · 3 turns"
+function M.usage_text(u)
+  local parts = { ("tokens: %s in (%s cached) · %s out"):format(thousands(u.input), thousands(u.cached),
+    thousands(u.output)) }
+  if u.cost then table.insert(parts, ("$%.4f"):format(u.cost)) end
+  if u.turns then table.insert(parts, ("%d turn%s"):format(u.turns, u.turns == 1 and "" or "s")) end
+  return table.concat(parts, " · ")
+end
+
+--- A short line for a tool call: "Read app/authz.py", "Grep can_read".
+function M.tool_text(ev, root)
+  local i = ev.input or {}
+  local arg = i.file_path or i.pattern or i.path or ""
+  if root and arg:sub(1, #root + 1) == root .. "/" then arg = arg:sub(#root + 2) end
+  return vim.trim(ev.name .. " " .. arg)
+end
+
+--- The transcript of `t` as buffer lines, ending with an empty input under
+--- "## You" (or, when `running` names a model, a "## Claude" header and the
+--- `partial` answer so far).
+function M.render(t, running, partial)
+  local lines = {}
+  local function add_text(s) vim.list_extend(lines, vim.split(s, "\n", { plain = true })) end
+  for _, m in ipairs(t.messages) do
+    if m.role == "user" then
+      table.insert(lines, M.YOU)
+      add_text(m.text)
+    else
+      table.insert(lines, M.CLAUDE .. (m.model and (" · " .. m.model) or ""))
+      if m.text ~= "" then add_text(m.text) end
+      if m.note then
+        table.insert(lines, "")
+        table.insert(lines, ("_(%s)_"):format(m.note))
+      end
+      if m.usage then
+        table.insert(lines, "")
+        table.insert(lines, "_" .. M.usage_text(m.usage) .. "_")
+      end
+    end
+    table.insert(lines, "")
+  end
+  if running then
+    table.insert(lines, M.CLAUDE .. " · " .. running)
+    add_text(partial or "")
+  else
+    vim.list_extend(lines, { M.YOU, "" })
+  end
+  return lines
+end
+
+--- The question typed under the last "## You" of the buffer `lines`.
+function M.input(lines)
+  for i = #lines, 1, -1 do
+    if lines[i] == M.YOU then return vim.trim(table.concat(lines, "\n", i + 1)) end
+  end
+  return ""
+end
+
+--- Threads of `list` (with messages) on `file`/`side` that cover `line`.
+function M.at(list, file, side, line)
+  return vim.tbl_filter(function(t)
+    local a = t.anchor
+    return #t.messages > 0 and a.file == file and a.side == side and line >= a.startLine and line <= a.endLine
+  end, list)
+end
+
+local function first_question(t)
+  for _, m in ipairs(t.messages) do
+    if m.role == "user" then return vim.split(m.text, "\n", { plain = true })[1] end
+  end
+  return ""
+end
+
+-- Session state -------------------------------------------------------------------
+
+M.runs = {}    -- thread id -> { proc, model, answer, cancelled }
+M.drafts = {}  -- thread id -> a half-typed question
+M.shown = nil  -- the thread shown in the chat buffer
+
+local function session() return purr().session end
+
+--- Load the session's saved threads (called when a session starts).
+function M.load(s)
+  s.threads = store.read_threads(s.top, s.target.key)
+end
+
+local function threads()
+  local s = session()
+  if s and not s.threads then M.load(s) end
+  return s and s.threads or {}
+end
+
+local function by_id(id)
+  for _, t in ipairs(threads()) do if t.id == id then return t end end
+end
+
+local function file_rec(path)
+  for _, f in ipairs(session().files) do
+    if f.path == path then return f end
+  end
+end
+
+local function now() return os.date("!%Y-%m-%dT%H:%M:%SZ") end
+
+local function list_open() return vim.fn.getqflist({ title = 0 }).title == M.LIST_TITLE end
+
+--- Re-mark threads in both views.
+local function remark()
+  pcall(function() require("purr.overlay").refresh() end)
+  local dv = require("purr.diffview")
+  if dv.state and vim.api.nvim_buf_is_valid(dv.state.buf) then M.mark_diff(dv.state) end
+end
+
+local function save(t)
+  local s = session()
+  store.write_thread(s.top, s.target.key, t)
+  remark()
+  if list_open() then M.list(false) end
+end
+
+local function sign(t)
+  return { sign_text = "?", sign_hl_group = "PurrThread",
+    virt_text = { { (" %s chat: %s"):format(t.id, first_question(t)), "PurrThread" } } }
+end
+
+--- Put the threads of `buf`'s file on its lines (called from overlay.mark).
+function M.mark(buf, file, side)
+  vim.api.nvim_set_hl(0, "PurrThread", { link = "DiagnosticHint", default = true })
+  vim.api.nvim_buf_clear_namespace(buf, M.ns, 0, -1)
+  local last = vim.api.nvim_buf_line_count(buf)
+  for _, t in ipairs(threads()) do
+    local a = t.anchor
+    if #t.messages > 0 and a.file == file and a.side == side and a.startLine <= last then
+      local o = sign(t)
+      o.end_row = math.min(a.endLine, last) - 1
+      vim.api.nvim_buf_set_extmark(buf, M.ns, a.startLine - 1, 0, o)
+    end
+  end
+end
+
+--- The same marks on the diff tab's lines (state `st`).
+function M.mark_diff(st)
+  vim.api.nvim_set_hl(0, "PurrThread", { link = "DiagnosticHint", default = true })
+  vim.api.nvim_buf_clear_namespace(st.buf, M.ns, 0, -1)
+  local m = require("purr.model")
+  for _, t in ipairs(threads()) do
+    local a = t.anchor
+    local l = #t.messages > 0 and st.model and m.find(st.model, a.file, a.side, a.startLine)
+    if l then vim.api.nvim_buf_set_extmark(st.buf, M.ns, l - 1, 0, sign(t)) end
+  end
+end
+
+-- The chat buffer -----------------------------------------------------------------
+
+local hl_ns = vim.api.nvim_create_namespace("purr.chat")
+
+local function in_diff_tab()
+  local dv = require("purr.diffview")
+  return dv.state and vim.api.nvim_tabpage_is_valid(dv.state.tab) and vim.api.nvim_get_current_tabpage() == dv.state.tab
+end
+
+--- The diff tab's chat window, if open.
+function M.diff_win()
+  local st = require("purr.diffview").state
+  local w = st and st.chat_win
+  if w and vim.api.nvim_win_is_valid(w) then return w end
+end
+
+--- Hide the chat in whichever place the cursor is (diff tab split or panel).
+local function hide()
+  local w = M.diff_win()
+  if w and vim.api.nvim_get_current_win() == w then return vim.api.nvim_win_close(w, true) end
+  require("purr.panel").hide()
+end
+
+M.own = nil -- a chat buffer when there is no panel
+
+--- The chat buffer: the panel's `chat` view buffer, set up once for chats.
+function M.buf()
+  local p = require("purr.panel").state
+  local b = p and p.pst.chat.buf
+  if not (b and vim.api.nvim_buf_is_valid(b)) then
+    if not (M.own and vim.api.nvim_buf_is_valid(M.own)) then M.own = vim.api.nvim_create_buf(false, true) end
+    b = M.own
+  end
+  if vim.b[b].purr_chat then return b end
+  vim.b[b].purr_chat = true
+  vim.bo[b].buftype, vim.bo[b].bufhidden, vim.bo[b].swapfile = "acwrite", "hide", false
+  if vim.api.nvim_buf_get_name(b) == "" then
+    pcall(vim.api.nvim_buf_set_name, b, ("purr: %s chat"):format(session().target.key))
+  end
+  vim.bo[b].filetype = "markdown"
+  vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = b, callback = function()
+    vim.bo[b].modified = false
+    local t = M.shown and by_id(M.shown)
+    if not t then return notify("no chat here: ask about a line first") end
+    M.send(t, M.input(vim.api.nvim_buf_get_lines(b, 0, -1, false)))
+  end })
+  local k = purr().config.keys
+  local o = { buffer = b, nowait = true }
+  vim.keymap.set({ "n", "i" }, k.cancel, function()
+    if not (M.shown and M.cancel(M.shown)) then notify("nothing running") end
+  end, vim.tbl_extend("force", o, { desc = "purr: stop the answer" }))
+  vim.keymap.set({ "n", "i" }, "<C-s>", function() vim.cmd("stopinsert | write") end,
+    vim.tbl_extend("force", o, { desc = "purr: send" }))
+  vim.keymap.set("n", "q", hide, vim.tbl_extend("force", o, { desc = "purr: hide the chat" }))
+  vim.keymap.set("n", "<Tab>", function()
+    if M.diff_win() == vim.api.nvim_get_current_win() then return hide() end
+    require("purr.panel").cycle()
+  end, vim.tbl_extend("force", o, { desc = "purr: next panel view" }))
+  return b
+end
+
+local function header(t, running)
+  local k = purr().config.keys
+  return ("%s · %s · %s"):format(t.id, M.where(t.anchor), running and (k.cancel .. " stops") or ":w sends")
+end
+
+local function cursor_end(b)
+  for _, w in ipairs(vim.fn.win_findbuf(b)) do
+    vim.api.nvim_win_set_cursor(w, { vim.api.nvim_buf_line_count(b), 0 })
+  end
+end
+
+--- Draw thread `t` into the chat buffer (when it is the one shown).
+function M.draw(t)
+  if M.shown ~= t.id then return end
+  local b = M.buf()
+  local run = M.runs[t.id]
+  local lines = M.render(t, run and run.model, run and run.view)
+  if not run and M.drafts[t.id] then -- a half-typed question goes back under "## You"
+    table.remove(lines)
+    vim.list_extend(lines, vim.split(M.drafts[t.id], "\n", { plain = true }))
+    M.drafts[t.id] = nil
+  end
+  table.insert(lines, 1, header(t, run))
+  table.insert(lines, 2, "")
+  vim.bo[b].modifiable = true
+  vim.api.nvim_buf_set_lines(b, 0, -1, false, lines)
+  vim.bo[b].modifiable = not run
+  vim.bo[b].modified = false
+  vim.api.nvim_buf_clear_namespace(b, hl_ns, 0, -1)
+  vim.api.nvim_buf_set_extmark(b, hl_ns, 0, 0, { line_hl_group = "PurrPanelTab" })
+  cursor_end(b)
+end
+
+--- Append `text` at the end of the chat buffer (while thread `t` streams in).
+local function append(t, text)
+  if M.shown ~= t.id then return end
+  local b = M.buf()
+  local last = vim.api.nvim_buf_line_count(b) - 1
+  local col = #vim.api.nvim_buf_get_lines(b, last, last + 1, false)[1]
+  vim.bo[b].modifiable = true
+  vim.api.nvim_buf_set_text(b, last, col, last, col, vim.split(text, "\n", { plain = true }))
+  vim.bo[b].modifiable = false
+  vim.bo[b].modified = false
+  cursor_end(b)
+end
+
+--- The window showing the chat: a split right of the diff in the diff tab,
+--- else the Purr panel on its `chat` view. Opens it if needed.
+local function chat_win()
+  local b = M.buf()
+  if in_diff_tab() then
+    local st = require("purr.diffview").state
+    local w = M.diff_win()
+    if not w then
+      local center = require("purr.diffview").center_win(st)
+      w = vim.api.nvim_open_win(b, false, { split = "right", win = center, width = purr().config.panel_width })
+      st.chat_win = w
+      for k, v in pairs({ number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0",
+        statuscolumn = " ", wrap = true, linebreak = true, winfixwidth = true, list = false }) do
+        vim.api.nvim_set_option_value(k, v, { scope = "local", win = w })
+      end
+    end
+    return w
+  end
+  local panel = require("purr.panel")
+  if not panel.state then return nil end
+  if not (panel.win() and panel.state.view == "chat") then panel.show("chat") end
+  return panel.win()
+end
+
+--- Show thread `t` in the chat (keeping a half-typed question of the one shown
+--- before); `focus` moves the cursor there. Returns buffer, window.
+function M.show(t, focus)
+  local b = M.buf()
+  if M.shown and M.shown ~= t.id and not M.runs[M.shown] then
+    local q = M.input(vim.api.nvim_buf_get_lines(b, 0, -1, false))
+    M.drafts[M.shown] = q ~= "" and q or nil
+  end
+  local changed = M.shown ~= t.id
+  M.shown = t.id
+  local w = chat_win()
+  if changed or vim.api.nvim_buf_line_count(b) < 2 then M.draw(t) end
+  if focus and w then
+    vim.api.nvim_set_current_win(w)
+    vim.api.nvim_win_set_cursor(w, { vim.api.nvim_buf_line_count(b), 0 })
+  end
+  return b, w
+end
+
+--- The last thread asked, for an empty chat view.
+function M.last_thread()
+  local list = threads()
+  for i = #list, 1, -1 do if #list[i].messages > 0 then return list[i] end end
+end
+
+--- The panel switched to `chat`: draw the shown (or last) thread. Returns
+--- true when the chat buffer holds a thread.
+function M.on_show()
+  local t = (M.shown and by_id(M.shown)) or M.last_thread()
+  if not t then return false end
+  if M.shown ~= t.id then
+    M.shown = t.id
+    M.draw(t)
+  end
+  return true
+end
+
+--- Stop the running answer of thread `id`, if any.
+function M.cancel(id)
+  local run = M.runs[id]
+  if not run then return false end
+  run.cancelled = true
+  pcall(function() run.proc:kill("sigterm") end)
+  return true
+end
+
+-- Asking --------------------------------------------------------------------------
+
+--- The selected lines of `a`, from the working tree (or a buffer of it), else git.
+function M.selection(a)
+  local s = session()
+  local f = file_rec(a.file) or { path = a.file }
+  local lines
+  if a.side == "base" then
+    lines = require("purr.git").show(s.top, s.target.base, f.old_path or f.path)
+  elseif s.from_disk then
+    local path = s.top .. "/" .. a.file
+    local b = vim.fn.bufnr(path)
+    lines = b > 0 and vim.api.nvim_buf_is_loaded(b) and vim.api.nvim_buf_get_lines(b, 0, -1, false)
+      or (vim.uv.fs_stat(path) and vim.fn.readfile(path))
+  else
+    lines = require("purr.git").show(s.top, s.target.headOid or s.target.head, a.file)
+  end
+  return vim.list_slice(lines or {}, a.startLine, a.endLine)
+end
+
+--- The first prompt for thread `t` with `question`.
+function M.first_prompt(t, question)
+  local s = session()
+  local g = s.guide
+  local f = file_rec(t.anchor.file)
+  local findings, comments = M.on_anchor(g, s.review and s.review.comments, t.anchor)
+  return M.prompt({ target = s.target, guide = g, entry = g and f and require("purr.guide").entry(g, f),
+    findings = findings, comments = comments, anchor = t.anchor, selection = M.selection(t.anchor),
+    question = question })
+end
+
+--- Ask `question` in thread `t`: a fresh session for the first question, a
+--- resumed one for follow-ups. `strong` picks the stronger model.
+function M.send(t, question, strong)
+  local s = session()
+  local cfg = purr().config
+  question = vim.trim(question or "")
+  if question == "" then return notify("type a question under \"" .. M.YOU .. "\", then :w") end
+  if M.runs[t.id] then return notify(t.id .. " is still answering; " .. cfg.keys.cancel .. " stops it") end
+  if vim.fn.executable(cfg.claude) ~= 1 then
+    return notify(("`%s` not found on PATH; the chat needs the Claude Code CLI"):format(cfg.claude), vim.log.levels.ERROR)
+  end
+  if t.strong then strong, t.strong = true, nil end
+  local model = strong and cfg.strong_model or cfg.model
+  local fresh = not t.sessionId
+  local input = fresh and M.first_prompt(t, question) or question
+  M.last_input = input
+  table.insert(t.messages, { role = "user", text = question, at = now() })
+  t.model = model
+  local answer = { role = "assistant", model = model, text = "" }
+  local run = { model = model, answer = answer, view = "" } -- view: the text and tool lines shown
+  M.runs[t.id] = run
+  M.drafts[t.id] = nil
+  save(t)
+  M.draw(t)
+  local parser, stderr = M.parser(), {}
+  local root = vim.fn.resolve(s.top)
+
+  local function handle(events)
+    for _, ev in ipairs(events) do
+      if ev.kind == "session" and ev.id then
+        if fresh and not t.sessionId then t.sessionId = ev.id end
+      elseif ev.kind == "text" then
+        answer.text = answer.text .. ev.text
+        run.view = run.view .. ev.text
+        append(t, ev.text)
+      elseif ev.kind == "tool" then
+        local note = "_› " .. M.tool_text(ev, root) .. "_\n"
+        local sep = (run.view ~= "" and not run.view:match("\n$")) and "\n" or ""
+        run.view = run.view .. sep .. note
+        append(t, sep .. note)
+      elseif ev.kind == "result" then
+        run.result = ev
+      end
+    end
+  end
+
+  local function finish(code)
+    handle(parser.finish())
+    M.runs[t.id] = nil
+    local res = run.result
+    if res then
+      t.sessionId = res.session_id or t.sessionId
+      answer.usage = M.usage(res)
+      if answer.text == "" and res.text then answer.text = res.text end
+      if res.error then answer.note = res.error end
+    end
+    if run.cancelled then
+      answer.note = "cancelled"
+    elseif not res then
+      local err = vim.trim(table.concat(stderr))
+      answer.note = ("claude exited with code %s%s"):format(code, err ~= "" and (": " .. err) or "")
+    end
+    answer.text = vim.trim(answer.text)
+    if answer.text == "" and not answer.note then answer.note = "no answer" end
+    answer.at = now()
+    table.insert(t.messages, answer)
+    save(t)
+    M.draw(t)
+    if answer.usage and not run.cancelled then notify(("%s answered · %s"):format(t.id, M.usage_text(answer.usage))) end
+  end
+
+  local ok, proc = pcall(vim.system, M.args({ model = model, resume = not fresh and t.sessionId or nil, cmd = cfg.claude }), {
+    cwd = s.top, stdin = input, text = true,
+    stdout = function(_, data) if data then vim.schedule(function() handle(parser.feed(data)) end) end end,
+    stderr = function(_, data) if data then table.insert(stderr, data) end end,
+  }, function(obj) vim.schedule(function() finish(obj.code) end) end)
+  if not ok then
+    M.runs[t.id] = nil
+    answer.note = "could not start claude: " .. tostring(proc)
+    answer.at = now()
+    table.insert(t.messages, answer)
+    save(t)
+    M.draw(t)
+    return
+  end
+  run.proc = proc
+  return proc
+end
+
+--- Open the thread for `anchor` ({ file, startLine, endLine, side }): the one
+--- with this anchor, else (`covering`) one covering its first line, else a
+--- new one. Asks `question` if given, else focuses the input.
+function M.start(anchor, question, strong, covering)
+  local list = threads()
+  local t
+  for _, x in ipairs(list) do
+    if #x.messages > 0 and vim.deep_equal(x.anchor, anchor) then t = x end
+  end
+  if not t and covering then t = M.at(list, anchor.file, anchor.side, anchor.startLine)[1] end
+  if not t then
+    for i = #list, 1, -1 do -- drop threads opened but never asked
+      if #list[i].messages == 0 and not M.runs[list[i].id] then table.remove(list, i) end
+    end
+    t = { id = M.next_id(list), anchor = anchor, messages = {} }
+    table.insert(list, t)
+  end
+  if strong then t.strong = true end
+  local b, w = M.show(t, true)
+  if question and question ~= "" then
+    M.send(t, question, strong)
+  elseif w and not M.runs[t.id] then
+    vim.cmd.startinsert({ bang = true })
+  end
+  return t, b
+end
+
+--- The anchor at lines l1..l2 of the current buffer (diff tab or real file), or nil, err.
+function M.anchor_here(l1, l2)
+  if l2 < l1 then l1, l2 = l2, l1 end
+  local dv = require("purr.diffview")
+  if dv.state and vim.api.nvim_get_current_buf() == dv.state.buf then
+    local a, err = require("purr.comments").anchor_for(dv.state, l1, l2)
+    if not a or a.fileLevel or not a.line then return nil, err or "ask about a line, not a header" end
+    return { file = a.file, startLine = a.line, endLine = a.endLine or a.line, side = a.side }
+  end
+  local ov = require("purr.overlay")
+  local i, side = ov.file_of(vim.api.nvim_get_current_buf())
+  if not i then return nil, "not a file of this review" end
+  return { file = session().files[i].path, startLine = l1, endLine = l2, side = side }
+end
+
+--- :[range]Purr ask[!] [question] (and a / A, <leader>ra / <leader>rA). In the
+--- chat buffer: send the question as a follow-up.
+function M.ask(o, question)
+  o = o or {}
+  question = vim.trim(question or "")
+  if vim.b.purr_chat then
+    local t = M.shown and by_id(M.shown)
+    if not t then return notify("no chat here: ask about a line first") end
+    if question == "" then question = M.input(vim.api.nvim_buf_get_lines(0, 0, -1, false)) end
+    return M.send(t, question, o.bang)
+  end
+  local ranged = (o.range or 0) > 0
+  local l = vim.api.nvim_win_get_cursor(0)[1]
+  local a, err = M.anchor_here(ranged and o.line1 or l, ranged and o.line2 or l)
+  if not a then return notify(err, vim.log.levels.WARN) end
+  return M.start(a, question, o.bang, not ranged)
+end
+
+--- `a` in the comment float: ask about comment/finding `x`.
+function M.ask_about(x)
+  if not x.file or x.fileLevel or not x.line then return notify("ask about a line comment, not a file one") end
+  return M.start({ file = x.file, startLine = x.line, endLine = x.endLine or x.line, side = x.side or "head" })
+end
+
+--- :Purr chat / <Tab> in the diff: show / hide the chat.
+function M.toggle()
+  if in_diff_tab() then
+    local w = M.diff_win()
+    if w then return vim.api.nvim_win_close(w, true) end
+    local t = (M.shown and by_id(M.shown)) or M.last_thread()
+    if not t then return notify("no chat yet: a on a line asks Claude about it") end
+    return M.show(t)
+  end
+  require("purr.panel").toggle("chat")
+end
+
+--- :Purr threads: the threads in the quickfix list (and open it).
+function M.list(open)
+  local s = session()
+  local items = {}
+  for _, t in ipairs(threads()) do
+    if #t.messages > 0 then
+      local a = t.anchor
+      local item = { lnum = a.startLine, end_lnum = a.endLine, col = 1, user_data = t.id,
+        text = ("%s%s  %s"):format(t.id, a.side == "base" and " (base)" or "", first_question(t)) }
+      local f = file_rec(a.file)
+      if a.side == "head" and s.from_disk then
+        item.filename = s.top .. "/" .. a.file
+      elseif f then
+        local rev = a.side == "base" and s.target.base or (s.target.headOid or s.target.head)
+        item.bufnr = require("purr.diffview").show_buf({ session = s }, rev,
+          a.side == "base" and (f.old_path or f.path) or f.path, a.side)
+      end
+      table.insert(items, item)
+    end
+  end
+  vim.fn.setqflist({}, list_open() and "r" or " ", { title = M.LIST_TITLE, items = items })
+  if open ~= false then
+    if #items == 0 then return notify("no chat threads yet: ask about a line first") end
+    vim.cmd("botright copen")
+  end
+  return items
+end
+
+--- End of the session: stop every answer, forget the chat state.
+function M.stop()
+  for id in pairs(M.runs) do M.cancel(id) end
+  M.shown, M.drafts = nil, {}
+  if M.own and vim.api.nvim_buf_is_valid(M.own) then pcall(vim.api.nvim_buf_delete, M.own, { force = true }) end
+  M.own = nil
+end
+
+vim.api.nvim_create_autocmd("VimLeavePre", {
+  group = vim.api.nvim_create_augroup("purr.ask", {}),
+  callback = function() for id in pairs(M.runs) do M.cancel(id) end end,
+})
+
+return M

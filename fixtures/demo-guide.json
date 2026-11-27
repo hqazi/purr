@@ -1,0 +1,279 @@
+{
+  "version": 2,
+  "target": {
+    "kind": "branch",
+    "branch": "feature/notebook-members"
+  },
+  "by": "claude-sonnet / demo fixture",
+  "summary": "Notebook reads move from the old owner-plus-shared_with rule to explicit membership: a new notebook_members table, a can_read policy (members and team admins), and handlers that call it. The legacy ACL module and the shared_with column are removed. Anyone who could read a notebook only because it was shared with them is affected.",
+  "diagram": "before                          after\nGET /notebooks/{id}             GET /notebooks/{id}\n  │                               │\n  ▼                               ▼\nlegacy_acl                      authz.can_read ── team admin? ─► allow\n  owner, or in shared_with?       │ no\n                                  ▼\n                                repo.is_member ─► notebook_members\n                                                  (owners only)",
+  "decisions": [
+    "Should a non-member get 403 (the notebook exists) or 404 (as the docs promise, hiding that it exists)?",
+    "Must the people in shared_with keep access after the migration, or is losing those shares acceptable for this release?"
+  ],
+  "flows": [
+    {
+      "name": "GET /notebooks/{id}",
+      "caption": "one read, authorised by membership",
+      "steps": [
+        {
+          "label": "get_notebook",
+          "file": "app/handlers/notebooks.py",
+          "line": 17
+        },
+        {
+          "label": "repo.get",
+          "file": "app/repo/notebooks.py",
+          "line": 8,
+          "note": "unchanged; 404 if missing"
+        },
+        {
+          "label": "authz.can_read",
+          "file": "app/authz.py",
+          "line": 8
+        },
+        {
+          "label": "repo.is_member",
+          "file": "app/repo/notebooks.py",
+          "line": 24
+        },
+        {
+          "label": "raise Forbidden",
+          "file": "app/handlers/notebooks.py",
+          "line": 22,
+          "note": "403 for non-members"
+        }
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "id": "s1",
+      "n": 1,
+      "title": "Routes: the read handlers call can_read",
+      "tier": "read",
+      "tags": [
+        "entry point"
+      ],
+      "why": [
+        "list, get and search are the three ways to read a notebook; each must go through the new policy.",
+        "get_notebook now tells 404 (missing) from 403 (not allowed)."
+      ],
+      "check": "Does every read path still filter by can_read?",
+      "hunks": [
+        {
+          "file": "app/handlers/notebooks.py",
+          "start": 1,
+          "end": 29,
+          "side": "head"
+        }
+      ]
+    },
+    {
+      "id": "s4",
+      "n": 4,
+      "title": "Data: owners backfilled, shared_with dropped",
+      "tier": "read",
+      "tags": [
+        "migration",
+        "data loss"
+      ],
+      "why": [
+        "Creates notebook_members and copies owners into it.",
+        "Drops shared_with in the same step."
+      ],
+      "check": "Who loses access after this runs, and can it be undone?",
+      "hunks": [
+        {
+          "file": "migrations/0007_notebook_members.sql",
+          "start": 1,
+          "end": 13,
+          "side": "head"
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "n": 2,
+      "title": "Policy: authz.can_read",
+      "tier": "read",
+      "tags": [
+        "logic"
+      ],
+      "why": [
+        "Team admins read everything; everyone else must be a member.",
+        "get_notebook is the one caller that turns a refusal into 403."
+      ],
+      "check": "Is a team admin of another team kept out?",
+      "hunks": [
+        {
+          "file": "app/authz.py",
+          "start": 1,
+          "end": 11,
+          "side": "head"
+        },
+        {
+          "file": "app/handlers/notebooks.py",
+          "start": 17,
+          "end": 22,
+          "side": "head"
+        }
+      ]
+    },
+    {
+      "id": "s3",
+      "n": 3,
+      "title": "Repo: membership queries",
+      "tier": "read",
+      "tags": [
+        "data"
+      ],
+      "why": [
+        "is_member backs can_read; add_member has no caller yet."
+      ],
+      "hunks": [
+        {
+          "file": "app/repo/notebooks.py",
+          "start": 20,
+          "end": 37,
+          "side": "head"
+        }
+      ]
+    },
+    {
+      "id": "s5",
+      "n": 5,
+      "title": "Legacy ACL and docs",
+      "tier": "skim",
+      "why": [
+        "The old rule goes away; the docs describe membership."
+      ],
+      "hunks": [
+        {
+          "file": "app/legacy_acl.py",
+          "start": 1,
+          "end": 8,
+          "side": "base"
+        },
+        {
+          "file": "docs/notebooks.md",
+          "start": 2,
+          "end": 18,
+          "side": "head"
+        }
+      ]
+    },
+    {
+      "id": "s6",
+      "n": 6,
+      "title": "Generated API types",
+      "tier": "trust",
+      "hunks": [
+        {
+          "file": "app/generated/api_types.py",
+          "start": 9,
+          "end": 22,
+          "side": "head"
+        }
+      ]
+    }
+  ],
+  "files": [
+    {
+      "path": "app/handlers/notebooks.py",
+      "tier": "read",
+      "summary": "The three read handlers call authz.can_read instead of legacy_acl; get_notebook now answers 403 for non-members.",
+      "check": "Does every read path still filter by can_read?"
+    },
+    {
+      "path": "app/authz.py",
+      "tier": "read",
+      "summary": "New read policy: team admins, or members of the notebook."
+    },
+    {
+      "path": "app/repo/notebooks.py",
+      "tier": "read",
+      "summary": "is_member and add_member on notebook_members."
+    },
+    {
+      "path": "migrations/0007_notebook_members.sql",
+      "tier": "read",
+      "summary": "Creates notebook_members, backfills owners, drops shared_with.",
+      "check": "Who loses access after this runs?"
+    },
+    {
+      "path": "app/legacy_acl.py",
+      "tier": "skim",
+      "summary": "The old owner-or-shared_with rule, removed."
+    },
+    {
+      "path": "docs/notebooks.md",
+      "tier": "skim",
+      "summary": "API docs renamed and reworded for membership."
+    },
+    {
+      "path": "app/generated/api_types.py",
+      "tier": "trust",
+      "summary": "Regenerated: shared_with leaves NotebookOut."
+    }
+  ],
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "required",
+      "confidence": "confirmed",
+      "title": "search_notebooks returns every notebook of the team",
+      "body": "The legacy filter was removed with the import and no can_read call replaced it, so search now lists notebooks the caller is not a member of. The docs say search is limited to the caller's notebooks.",
+      "file": "app/handlers/notebooks.py",
+      "line": 27,
+      "endLine": 29,
+      "side": "head",
+      "suggestion": "visible = [n for n in notebooks if authz.can_read(request.user, n, repo)]\nreturn NotebookList(items=[NotebookOut.from_row(n) for n in visible])"
+    },
+    {
+      "id": "F2",
+      "severity": "required",
+      "confidence": "confirmed",
+      "title": "Shared notebooks lose their readers, and the data is dropped",
+      "body": "The backfill adds owners only. Users listed in shared_with get no membership row, and the column is dropped in the same migration, so the shares cannot be recovered afterwards.",
+      "file": "migrations/0007_notebook_members.sql",
+      "line": 10,
+      "endLine": 13,
+      "side": "head",
+      "suggestion": "INSERT INTO notebook_members (notebook_id, user_id)\nSELECT id, unnest(string_to_array(shared_with, ','))::bigint\nFROM notebooks WHERE shared_with <> ''\nON CONFLICT DO NOTHING;"
+    },
+    {
+      "id": "F3",
+      "severity": "optional",
+      "confidence": "suspected",
+      "title": "add_member has no caller: new notebooks may have no members",
+      "body": "Nothing in this change calls add_member. If notebook creation (outside this diff) does not insert an owner row, a new notebook's owner cannot read it.",
+      "file": "app/repo/notebooks.py",
+      "line": 32,
+      "endLine": 37,
+      "side": "head"
+    },
+    {
+      "id": "F4",
+      "severity": "optional",
+      "confidence": "confirmed",
+      "title": "One membership query per notebook when listing",
+      "body": "list_notebooks calls can_read, and so is_member, once per notebook of the team.",
+      "file": "app/handlers/notebooks.py",
+      "line": 12,
+      "side": "head",
+      "suggestion": "Add a repo method that joins notebook_members and returns only the caller's notebooks."
+    },
+    {
+      "id": "F5",
+      "severity": "nit",
+      "confidence": "confirmed",
+      "title": "Docs promise 404 for non-members; the handler answers 403",
+      "body": "See the first decision; whichever is chosen, the docs and get_notebook should agree.",
+      "file": "docs/notebooks.md",
+      "line": 10,
+      "side": "head",
+      "endLine": 11
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "name": "purr",
+  "description": "Skills for the purr Neovim review tool: write a reading guide for a change (purr-guide) and address review comments (purr-address).",
+  "version": "0.1.0",
+  "author": { "name": "Haider Qazi" },
+  "homepage": "https://github.com/hqazi/purr",
+  "repository": "https://github.com/hqazi/purr",
+  "license": "Apache-2.0",
+  "keywords": ["code-review", "neovim", "pull-request"]
+}

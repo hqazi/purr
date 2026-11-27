@@ -1,0 +1,11 @@
+Under review: Branch feature/notebook-members against main
+
+Selected code: app/handlers/notebooks.py:26-29
+```
+26  @route("GET", "/notebooks/search")
+27  def search_notebooks(request, repo: NotebookRepo, q: str):
+28      notebooks = repo.search(team_id=request.team_id, text=q)
+29      return NotebookList(items=[NotebookOut.from_row(n) for n in notebooks])
+```
+
+Question: Why does search no longer filter?

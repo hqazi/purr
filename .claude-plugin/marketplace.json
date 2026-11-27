@@ -1,0 +1,11 @@
+{
+  "name": "purr",
+  "owner": { "name": "Haider Qazi" },
+  "plugins": [
+    {
+      "name": "purr",
+      "source": "./",
+      "description": "Skills for the purr Neovim review tool: reading guides and addressing review comments."
+    }
+  ]
+}

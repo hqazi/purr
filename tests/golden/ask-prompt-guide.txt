@@ -1,0 +1,18 @@
+Summary of the change (from the review guide):
+Notebook reads move from the old owner-plus-shared_with rule to explicit membership: a new notebook_members table, a can_read policy (members and team admins), and handlers that call it. The legacy ACL module and the shared_with column are removed. Anyone who could read a notebook only because it was shared with them is affected.
+
+About app/handlers/notebooks.py (read):
+The three read handlers call authz.can_read instead of legacy_acl; get_notebook now answers 403 for non-members.
+Check: Does every read path still filter by can_read?
+
+Findings of the review on these lines:
+- F1 search_notebooks returns every notebook of the team (required, confirmed) at app/handlers/notebooks.py:27-29: The legacy filter was removed with the import and no can_read call replaced it, so search now lists notebooks the caller is not a member of. The docs say search is limited to the caller's notebooks.
+  Suggestion: visible = [n for n in notebooks if authz.can_read(request.user, n, repo)]
+    return NotebookList(items=[NotebookOut.from_row(n) for n in visible])
+
+Selected code: app/handlers/notebooks.py:28
+```
+28      notebooks = repo.search(team_id=request.team_id, text=q)
+```
+
+Question: Is this filtered?

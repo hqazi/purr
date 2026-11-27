@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# purr — the purr CLI (docs/agents.md): .purr/ paths, comments and guide checks for
+# agents. The work is done in Lua (lua/purr/cli.lua), shared with the plugin.
+# Works when symlinked onto PATH.
+set -euo pipefail
+
+root=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
+if ! command -v nvim >/dev/null 2>&1; then
+  echo "purr: Neovim (nvim >= 0.10) is required" >&2
+  exit 1
+fi
+exec nvim --clean -l "$root/lua/purr/cli.lua" "$@"

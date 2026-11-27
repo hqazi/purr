@@ -1,0 +1,4 @@
+/tmp/
+*.swp
+doc/tags
+.purr/
