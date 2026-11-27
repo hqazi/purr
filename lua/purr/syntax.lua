@@ -34,8 +34,10 @@ local function lang_for(path, lines)
   local ft = vim.filetype.match({ filename = path, contents = lines })
   local lang = ft and vim.treesitter.language.get_lang(ft) or ft
   if not lang then return nil end
-  local ok, has = pcall(vim.treesitter.language.add, lang)
-  return ok and has and lang or nil
+  -- language.add returns nothing on 0.10 (true or nil+error from 0.11), so ask
+  -- whether the parser loaded instead of trusting its return value.
+  pcall(vim.treesitter.language.add, lang)
+  return pcall(vim.treesitter.language.inspect, lang) and lang or nil
 end
 
 --- Highlight extmarks for `lines` as { row (0-based), col, end_col, group }

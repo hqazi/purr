@@ -6,6 +6,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Syntax highlighting in the diff tab on Neovim 0.10 (the parser check
+  relied on a return value added in 0.11).
+
 ## [0.1.0] - 2026-11-27
 
 First public release.
