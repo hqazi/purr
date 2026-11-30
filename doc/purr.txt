@@ -202,7 +202,7 @@ format is in `docs/agents.md` in the purr repository; check a guide with
     file_keys = { next = "<leader>rn" },   -- rename real-file keys
     keys = { viewed = "r" },               -- rename diff-tab keys
     code_keys = { "gd", "gD", "gI", "gr", "gy", "K" },
-    tree_width = 32, panel_width = 50,
+    tree_width = 32, panel_width = 70,
     model = "sonnet", strong_model = "opus", claude = "claude",
   })
 <

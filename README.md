@@ -257,7 +257,7 @@ require("purr").setup({
   -- diff-tab keys that jump to the real file and run there (LSP, pickers…)
   code_keys = { "gd", "gD", "gI", "gr", "gy", "K" },
   tree_width = 32,       -- file tree in the diff tab
-  panel_width = 50,      -- the Purr panel
+  panel_width = 70,      -- the Purr panel
   model = "sonnet",      -- chat model
   strong_model = "opus", -- chat model for A / :Purr ask!
   claude = "claude",     -- the claude CLI

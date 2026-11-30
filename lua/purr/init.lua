@@ -27,7 +27,7 @@ M.defaults = {
   },
   -- Width of the file tree window (diff tab) and of the Purr panel (real files).
   tree_width = 32,
-  panel_width = 50,
+  panel_width = 70,
   -- Chats: the cheap model, the stronger one (A, :Purr ask!), the CLI.
   model = "sonnet",
   strong_model = "opus",
