@@ -4,8 +4,8 @@ local M = {}
 
 M.views = { "files", "overview", "chat" }
 
---- { win, view, pst } — pst is shaped like the diff tab's state for tree.lua
---- and overview.lua: { session, model, review, tree = { buf, … }, overview = { buf }, chat = { buf } }.
+--- { win, view, pst } — pst is what tree.lua and overview.lua render:
+--- { session, model, review, tree = { buf, … }, overview = { buf }, chat = { buf } }.
 M.state = nil
 
 local ns = vim.api.nvim_create_namespace("purr.panel")
@@ -70,7 +70,8 @@ local function select()
 end
 
 --- <CR> in the overview: a comment line opens its file at the line, a
---- section its first hunk, a file or finding/flow line the file.
+--- section its first hunk, a file or finding/flow line the file; on the
+--- DESCRIPTION fold, toggle it.
 local function overview_enter()
   local pst = M.state.pst
   local c = pst.overview.content or {}
@@ -86,7 +87,10 @@ local function overview_enter()
       end
     end
   end
-  if not id then return end
+  if not id then
+    if c.desc and l >= c.desc[1] and l <= c.desc[2] then vim.cmd("silent! normal! za") end
+    return
+  end
   for _, c in ipairs(pst.review.comments) do
     if c.id == id then
       for i, f in ipairs(pst.session.files) do
@@ -113,12 +117,12 @@ end
 --- The chat view before the first chat: what it is and the keys that start
 --- one. Returns lines, { { line, start, end, group } }.
 function M.chat_lines()
-  local fk, k = purr().config.file_keys, purr().config.keys
+  local fk = purr().config.file_keys
   local lines = { "Chat with Claude", "",
     "  Ask about a line or a selection. The", "  answer streams here; follow-ups keep", "  the context.", "" }
   local hls = { { 0, 0, #lines[1], "PurrChatTitle" } }
   local keys = { { fk.ask, "ask about the code" }, { fk.ask_strong, "ask the stronger model" },
-    { k.ask .. " / " .. k.ask_strong, "the same, in the diff tab" }, { ":Purr threads", "every chat so far" } }
+    { ":Purr threads", "every chat so far" } }
   local width = 0
   for _, r in ipairs(keys) do width = math.max(width, #r[1]) end
   for _, r in ipairs(keys) do
@@ -159,14 +163,13 @@ function M.render()
   M.follow()
 end
 
---- The guide's sections shaped as model.sections entries for tree.build
---- ({ sec, viewed, heads = {} }; no diff lines), or nil without sections.
+--- The guide's sections for tree.build ({ sec, viewed }), or nil without sections.
 function M.sections(s)
   if not s.sections then return nil end
   local seen, model = s.review.sections or {}, require("purr.model")
   return vim.tbl_map(function(sec)
     local v = seen[sec.id]
-    return { sec = sec, heads = {}, viewed = v and (v == model.section_hash(sec, s.files) and "viewed" or "changed") or nil }
+    return { sec = sec, viewed = v and (v == model.section_hash(sec, s.files) and "viewed" or "changed") or nil }
   end, s.sections)
 end
 

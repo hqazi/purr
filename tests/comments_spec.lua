@@ -1,6 +1,7 @@
--- Comments, headless on the demo branch target, plus the pure parts and `purr`.
+-- Comments, headless in the real files of the demo branch target, plus the pure parts and `purr`.
 local purr = require("purr")
-local dv = require("purr.diffview")
+local ov = require("purr.overlay")
+local panel = require("purr.panel")
 local cm = require("purr.comments")
 local store = require("purr.store")
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
@@ -66,27 +67,28 @@ assert(vim.system({ root .. "/fixtures/make-demo-repo.sh", dir }):wait().code ==
 dir = vim.fn.resolve(dir)
 local feature = "feature/notebook-members"
 local key = "branch-feature-notebook-members"
+local path = "app/handlers/notebooks.py"
 vim.cmd("runtime plugin/purr.lua")
 local notify = purr.notify
 local said = {}
 purr.notify = function(m) table.insert(said, m) end
 
+--- Open the review and the handler file (a `git show` buffer: the branch is not checked out).
 local function open()
   local cwd = vim.fn.getcwd()
   vim.fn.chdir(dir)
   vim.cmd("Purr close")
+  vim.cmd("silent! only")
+  vim.cmd("enew")
   vim.cmd("Purr " .. feature)
-  vim.cmd("Purr diff")
   vim.fn.chdir(cwd)
-  return dv.state
-end
-local function lines() return vim.api.nvim_buf_get_lines(dv.state.buf, 0, -1, false) end
-local function keys(k) vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(k, true, false, true), "mx", false) end
-local function line_of(text, from)
-  for l = (from or 1), #lines() do
-    if lines()[l] == text then return l end
+  for i, f in ipairs(purr.session.files) do
+    if f.path == path then ov.open_file(i, 1, true) end
   end
+  assert.equal(path, vim.b.purr_file)
 end
+local function keys(k) vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(k, true, false, true), "mx", false) end
+local function at(l) vim.api.nvim_win_set_cursor(0, { l, 0 }) end
 --- Type `body` into the open write float and save it.
 local function type_and_save(body, cycles)
   assert.truthy(cm.writing, "write float open")
@@ -94,98 +96,99 @@ local function type_and_save(body, cycles)
   for _ = 1, cycles or 0 do cm.writing.cycle() end
   cm.writing.save()
 end
---- Virtual line texts in the diff buffer: { [buffer line] = { "text", ... } }.
+--- Virtual line texts of the boxes: { [buffer line] = { "text", ... } } (removed lines left out).
 local function virt()
   local out = {}
-  local ns = vim.api.nvim_create_namespace("purr.comments")
-  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(dv.state.buf, ns, 0, -1, { details = true })) do
-    out[m[2] + 1] = vim.tbl_map(function(l)
-      return vim.trim(table.concat(vim.tbl_map(function(c) return c[1] end, l)))
-    end, m[4].virt_lines)
+  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, ov.ns, 0, -1, { details = true })) do
+    for _, l in ipairs(m[4].virt_lines or {}) do
+      local text = vim.trim(table.concat(vim.tbl_map(function(c) return c[1] end, l)))
+      if l[1][2] ~= "PurrRemoved" then
+        out[m[2] + 1] = out[m[2] + 1] or {}
+        table.insert(out[m[2] + 1], text)
+      end
+    end
   end
   return out
 end
 local function review() return store.read_review(dir, key) end
 local function tree_line(name)
-  for _, l in ipairs(vim.api.nvim_buf_get_lines(dv.state.tree.buf, 0, -1, false)) do
+  for _, l in ipairs(vim.api.nvim_buf_get_lines(panel.state.pst.tree.buf, 0, -1, false)) do
     if l:find(name, 1, true) then return l end
   end
 end
 
-describe("comments in the diff", function()
-  local st = open()
-  local auth = line_of("+from app import authz")
-  local del = line_of("-    visible = [n for n in notebooks if legacy_acl.allowed(request.user, n)]",
-    line_of("+    if not authz.can_read(request.user, notebook, repo):"))
+describe("comments in real files", function()
+  open()
+  local auth, range, del = 3, 22, 29 -- `from app import authz`, `raise Forbidden`, under the removed `visible =`
+  local select = vim.ui.select
+  -- a removed line sits at `auth` and `del`: the head line, unless a test picks the removed one
+  local pick = 1
+  vim.ui.select = function(items, _, cb) cb(items[pick], pick) end
 
-  it("c on a line opens the float with the type picker and saves an issue", function()
-    vim.api.nvim_win_set_cursor(0, { auth, 0 })
-    keys("c")
+  it(":Purr comment opens the float with the type picker and saves an issue", function()
+    at(auth)
+    vim.cmd("Purr comment")
     local cfg = vim.api.nvim_win_get_config(cm.writing.win)
     local title = table.concat(vim.tbl_map(function(c) return c[1] end, cfg.title))
     assert.equal(" issue · suggestion · question · [note] · praise ", title)
     vim.cmd("stopinsert")
     type_and_save("Is authz imported\nanywhere else?", 2) -- note → praise → issue
     local c = review().comments[1]
-    assert.equal({ "c1", "app/handlers/notebooks.py", 3, "head", "issue", "Is authz imported\nanywhere else?", "open" },
+    assert.equal({ "c1", path, 3, "head", "issue", "Is authz imported\nanywhere else?", "open" },
       { c.id, c.file, c.line, c.side, c.type, c.body, c.status })
-    assert.equal(dv.state.buf, vim.api.nvim_get_current_buf())
+    assert.equal(path, vim.b.purr_file)
   end)
 
-  it("a visual range, a file and a base-side comment", function()
-    local a = line_of("+    if not authz.can_read(request.user, notebook, repo):")
-    vim.api.nvim_win_set_cursor(0, { a, 0 })
-    keys("Vj")
-    keys("c")
+  it("a range, a removed line (base side) and the file", function()
+    vim.cmd("21,22Purr comment")
     type_and_save("Forbidden leaks that the notebook exists.", 0)
-    vim.api.nvim_win_set_cursor(0, { del, 0 })
-    keys("c")
+    pick = 2 -- the removed line, not the head one
+    at(del)
+    vim.cmd("Purr comment")
+    pick = 1
     type_and_save("Search no longer filters at all?", 3) -- note → praise → issue → suggestion
-    vim.api.nvim_win_set_cursor(0, { line_of("+from app import authz") + 3, 0 })
-    keys("C")
+    vim.cmd("Purr comment!")
     type_and_save("Nice cleanup.", 1)
     local cs = review().comments
     assert.equal({ 21, 22, "head" }, { cs[2].line, cs[2].endLine, cs[2].side })
     assert.equal({ 27, "base", "suggestion" }, { cs[3].line, cs[3].side, cs[3].type })
-    assert.equal({ true, "praise", "app/handlers/notebooks.py" }, { cs[4].fileLevel, cs[4].type, cs[4].file })
+    assert.equal({ true, "praise", path }, { cs[4].fileLevel, cs[4].type, cs[4].file })
   end)
 
-  it("boxes under the anchored lines and counts in the tree", function()
+  it("boxes under the anchored lines and counts in the panel", function()
     local v = virt()
     assert.equal("╭─ you · issue ─", v[auth][1]:sub(1, #"╭─ you · issue ─"))
     assert.equal("│ Is authz imported", v[auth][2]:sub(1, #"│ Is authz imported"))
-    assert.truthy(v[line_of("+        raise Forbidden(\"notebook\")")], "range box under its last line")
-    assert.truthy(v[del])
-    assert.truthy(v[st.model.files[3].start], "file comment under the header")
+    assert.truthy(v[range], "range box under its last line")
+    assert.truthy(v[del], "base box in the removed block")
+    assert.truthy(v[1], "file box above the first line")
     assert.equal("      M notebooks.py 4", tree_line("notebooks.py"))
   end)
 
-  it("x collapses the boxes on the line, X all of them, again expands", function()
-    vim.api.nvim_win_set_cursor(0, { auth, 0 })
-    keys("x")
-    assert.equal({ "▸ c1 · issue  Is authz imported" }, virt()[auth])
-    assert.truthy(#virt()[del] > 1, "other boxes stay open")
-    keys("X")
-    assert.equal(1, #virt()[del])
-    keys("X")
-    assert.truthy(#virt()[auth] > 1 and #virt()[del] > 1)
-    keys("x")
-    keys("x")
-    assert.truthy(#virt()[auth] > 1)
+  it(":Purr collapse folds the boxes on the line, ! all of them, again expands", function()
+    at(auth)
+    vim.cmd("Purr collapse")
+    assert.equal(1, #virt()[auth])
+    assert.matches("^▸ c1 · issue  Is authz", virt()[auth][1])
+    assert.truthy(#virt()[range] > 1, "other boxes stay open")
+    vim.cmd("Purr collapse!")
+    assert.equal(1, #virt()[range])
+    vim.cmd("Purr collapse!")
+    assert.truthy(#virt()[auth] > 1 and #virt()[range] > 1)
   end)
 
-  it("]n / [n move between comment lines", function()
-    vim.api.nvim_win_set_cursor(0, { 1, 0 })
-    keys("]n")
-    assert.equal(st.model.files[3].start, vim.api.nvim_win_get_cursor(0)[1])
+  it("]n / [n move between the lines with boxes", function()
+    at(2)
     keys("]n")
     assert.equal(auth, vim.api.nvim_win_get_cursor(0)[1])
+    keys("]n")
+    assert.equal(range, vim.api.nvim_win_get_cursor(0)[1])
     keys("]n[n")
-    assert.equal(auth, vim.api.nvim_win_get_cursor(0)[1])
+    assert.equal(range, vim.api.nvim_win_get_cursor(0)[1])
   end)
 
   it("<CR> lists them; e edits, x resolves, d deletes", function()
-    vim.api.nvim_win_set_cursor(0, { auth, 0 })
+    at(auth)
     keys("<CR>")
     assert.equal("c1 · issue · open · app/handlers/notebooks.py:3", vim.api.nvim_buf_get_lines(0, 0, 1, false)[1])
     keys("e")
@@ -195,43 +198,42 @@ describe("comments in the diff", function()
     keys("<CR>x")
     assert.equal("resolved", review().comments[1].status)
     assert.equal(1, #virt()[auth])
-    assert.matches("^✓ c1 · issue · resolved  Is authz im", virt()[auth][1])
+    assert.matches("^✓ c1 · issue · resolved", virt()[auth][1])
     assert.equal("      M notebooks.py 3", tree_line("notebooks.py"))
     keys("<CR>x")
     assert.equal("open", review().comments[1].status)
-    vim.api.nvim_win_set_cursor(0, { del, 0 })
+    at(del)
     keys("<CR>d")
     assert.equal(3, #review().comments)
     assert.equal(nil, virt()[del])
   end)
 
-  it("comments.md matches the golden file; y copies it", function()
+  it("comments.md matches the golden file", function()
     local md = vim.fn.readfile(store.dir(dir, key) .. "/comments.md")
     if os.getenv("PURR_GOLDEN") then vim.fn.writefile(md, root .. "/tests/golden/comments.md") end
     assert.equal(vim.fn.readfile(root .. "/tests/golden/comments.md"), md)
-    local text = cm.copy()
-    assert.equal(table.concat(md, "\n") .. "\n", vim.fn.getreg('"'))
-    assert.equal(text, vim.fn.getreg('"'))
   end)
 
   it("the overview lists the open comments; :Purr comments fills the quickfix list", function()
-    require("purr.overview").show(st)
-    local ov = vim.api.nvim_buf_get_lines(st.overview.buf, 0, -1, false)
-    assert.contains(ov, "YOUR COMMENTS (3 open)")
-    assert.contains(ov, "  issue       app/handlers/notebooks.py:3  Is authz imported anywhere else?")
-    local l = vim.fn.index(ov, "  praise      app/handlers/notebooks.py (file)  Nice cleanup.") + 1
-    vim.api.nvim_win_set_cursor(0, { l, 0 })
+    vim.cmd("Purr panel overview")
+    local w = panel.win()
+    local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(w), 0, -1, false)
+    assert.contains(lines, "YOUR COMMENTS (3 open)")
+    assert.contains(lines, "  issue       app/handlers/notebooks.py:3  Is authz imported anywhere else?")
+    local l = vim.fn.index(lines, "  issue       app/handlers/notebooks.py:3  Is authz imported anywhere else?") + 1
+    vim.api.nvim_set_current_win(w)
+    vim.api.nvim_win_set_cursor(w, { l, 0 })
     keys("<CR>")
-    assert.equal({ dv.state.buf, st.model.files[3].start }, { vim.api.nvim_get_current_buf(), vim.api.nvim_win_get_cursor(0)[1] })
+    assert.equal({ path, auth }, { vim.b.purr_file, vim.api.nvim_win_get_cursor(0)[1] })
     vim.cmd("Purr comments")
     local qf = vim.fn.getqflist()
     assert.equal(3, #qf)
     assert.equal(auth, qf[1].lnum)
     vim.cmd("cclose")
+    vim.cmd("Purr panel files")
   end)
 
   it("reopen keeps them; purr resolve from the shell shows the reply", function()
-    dv.close()
     open()
     assert.truthy(virt()[auth])
     local res = vim.system({ root .. "/bin/purr", "resolve", "c2", "Now", "404s", "--target", feature }, { cwd = dir, text = true }):wait()
@@ -239,17 +241,14 @@ describe("comments in the diff", function()
     assert.equal("resolved c2 (app/handlers/notebooks.py:21-22)\n", res.stdout)
     local out = vim.system({ root .. "/bin/purr", "comments", "--json" }, { cwd = dir, text = true }):wait()
     assert.equal({ "c1", "c4" }, vim.tbl_map(function(c) return c.id end, vim.json.decode(out.stdout)))
-    keys("R")
-    local v = virt()[line_of("+        raise Forbidden(\"notebook\")")]
-    assert.matches("^✓ c2 · note · resolved  Forbidden", v[1])
+    vim.cmd("Purr refresh")
+    local v = virt()[range]
+    assert.matches("^✓ c2 · note · resolved", v[1])
     assert.equal("↳ Now 404s", v[2])
     local md = vim.fn.readfile(store.dir(dir, key) .. "/comments.md")
     assert.falsy(table.concat(md, "\n"):find("c2"))
-  end)
-
-  it("the tab label reads purr: <key>", function()
-    assert.equal("purr: " .. key, vim.fn.bufname(dv.state.buf))
-    dv.close()
+    vim.cmd("Purr close")
+    vim.ui.select = select
   end)
 end)
 

@@ -244,12 +244,7 @@ function M.post(b)
   M.mark_posted(review, parts, url)
   local sok, serr = cm().save(s.top, t, review)
   if not sok then notify(serr, vim.log.levels.ERROR) end
-  local st = require("purr.diffview").state
-  require("purr").review_changed(review) -- real files and the panel
-  if st and st.review ~= review then
-    st.review = review
-    cm().render(st)
-  end
+  require("purr").review_changed(review)
   M.kept = nil
   return url
 end

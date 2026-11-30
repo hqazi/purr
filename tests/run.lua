@@ -56,6 +56,14 @@ function assert.matches(pattern, s, msg)
   end
 end
 
+-- Headless `nvim -l` keeps windows 80 columns wide whatever 'columns' says:
+-- a narrower panel leaves the code window room for boxes and side by side.
+do
+  local purr = require("purr")
+  purr.defaults.panel_width = 30
+  purr.config.panel_width = 30
+end
+
 local filter = _G.arg and _G.arg[1]
 local files = vim.fn.glob(root .. "/tests/*_spec.lua", false, true)
 table.sort(files)

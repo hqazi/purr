@@ -16,7 +16,6 @@ local function key_values()
   for _, t in ipairs({ purr.defaults.keys, purr.defaults.file_keys }) do
     for _, v in pairs(t) do table.insert(out, v) end
   end
-  vim.list_extend(out, purr.defaults.code_keys)
   return out
 end
 
@@ -86,7 +85,7 @@ describe("docs drift", function()
     vim.fn.writefile(vim.fn.readfile(root .. "/doc/purr.txt"), d .. "/doc/purr.txt")
     vim.cmd("helptags " .. d .. "/doc")
     local tags = table.concat(vim.fn.readfile(d .. "/doc/tags"), "\n")
-    for _, t in ipairs({ "purr", ":Purr", "purr-panel", "purr-real-files", "purr-diff-tab", "purr-file-keys" }) do
+    for _, t in ipairs({ "purr", ":Purr", "purr-panel", "purr-real-files", "purr-layout", ":Purr-layout", "purr-file-keys" }) do
       assert.truthy(tags:find("^" .. vim.pesc(t) .. "\t") or tags:find("\n" .. vim.pesc(t) .. "\t"), t)
     end
     vim.fn.delete(d, "rf")

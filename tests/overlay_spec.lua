@@ -2,7 +2,6 @@
 local purr = require("purr")
 local ov = require("purr.overlay")
 local panel = require("purr.panel")
-local dv = require("purr.diffview")
 local cm = require("purr.comments")
 local store = require("purr.store")
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
@@ -23,6 +22,16 @@ describe("pure", function()
     assert.equal(3, ov.base_to_head(f, 3))
     assert.equal(4, ov.base_to_head(f, 6))
     assert.equal(9, ov.base_to_head(f, 10))
+  end)
+  it("map_line maps either way; a line on one side only maps to the last line before it on the other", function()
+    assert.equal({ 1, 3, 2, 6 }, { ov.map_line(f, "head", 1), ov.map_line(f, "head", 3), ov.map_line(f, "head", 2),
+      ov.map_line(f, "head", 4) })
+    assert.equal(11, ov.map_line(f, "head", 10))
+    -- pure deletion and insertion: a range with no lines starts after its line
+    local del = { hunks = { { base = { start = 5, count = 2 }, head = { start = 4, count = 0 }, lines = { "-x", "-y" } } } }
+    assert.equal({ 4, 5, 3 }, { ov.map_line(del, "base", 5), ov.map_line(del, "base", 7), ov.map_line(del, "base", 3) })
+    local ins = { hunks = { { base = { start = 4, count = 0 }, head = { start = 5, count = 2 }, lines = { "+x", "+y" } } } }
+    assert.equal({ 4, 5, 4 }, { ov.map_line(ins, "head", 5), ov.map_line(ins, "head", 7), ov.map_line(ins, "head", 4) })
   end)
 end)
 
@@ -127,7 +136,7 @@ describe("real files", function()
     assert.equal(7, #tinted(0, "PurrAdded"))
   end)
 
-  it("comments: head side on a real line, base side on a removed line, both in the diff tab", function()
+  it("comments: head side on a real line, base side on a removed line", function()
     vim.api.nvim_win_set_cursor(0, { 20, 0 })
     vim.cmd("Purr comment")
     type_and_save("Check the order of these two.")
@@ -150,33 +159,20 @@ describe("real files", function()
     assert.truthy(ov.enter())
     assert.equal("comments", vim.trim(vim.api.nvim_win_get_config(0).title[1][1]))
     vim.cmd("close")
-    -- the diff tab shows both at the same lines
-    vim.cmd("Purr diff")
-    local st = dv.state
-    assert.equal(require("purr.model").find(st.model, "app/handlers/notebooks.py", "head", 19), vim.api.nvim_win_get_cursor(0)[1])
-    local cns = vim.api.nvim_create_namespace("purr.comments")
-    local function diff_virt(l)
-      local m = vim.api.nvim_buf_get_extmarks(st.buf, cns, { l - 1, 0 }, { l - 1, -1 }, { details = true })[1]
-      return m and table.concat(vim.tbl_map(function(x) return x[1] end, m[4].virt_lines[2]))
-    end
-    local model = require("purr.model")
-    assert.matches("Check the order", diff_virt(model.find(st.model, "app/handlers/notebooks.py", "head", 20)))
-    assert.matches("The old check", diff_virt(model.find(st.model, "app/handlers/notebooks.py", "base", 19)))
-    -- one made in the diff tab shows in the real buffer
-    vim.api.nvim_win_set_cursor(0, { model.find(st.model, "app/handlers/notebooks.py", "head", 12), 0 })
-    cm.comment()
-    type_and_save("From the diff tab.")
-    vim.cmd("normal q")
-    assert.equal({ nil, dir .. "/app/handlers/notebooks.py" }, { dv.state, name() })
-    assert.matches("From the diff tab", virt_at(0, 11)[2])
+    vim.api.nvim_win_set_cursor(0, { 12, 0 })
+    vim.ui.select = function(items, _, cb) cb(items[1], 1) end -- line 12 replaces a removed line too
+    vim.cmd("Purr comment")
+    vim.ui.select = select
+    type_and_save("A third one.")
+    assert.matches("A third one", virt_at(0, 11)[2])
   end)
 
-  it(":Purr collapse folds the boxes on the line, ! all of them, in both views", function()
+  it(":Purr collapse folds the boxes on the line, ! all of them", function()
     vim.api.nvim_win_set_cursor(0, { 20, 0 })
     vim.cmd("Purr collapse")
     local v = virt_at(0, 19)
     assert.equal(1, #v)
-    assert.matches("^▸ c1 · note  Check the order", v[1])
+    assert.matches("^▸ c1 · note  Check", v[1])
     local function box_at(row)
       for _, t in ipairs(virt_at(0, row)) do
         if t:find("c3", 1, true) then return t end
@@ -184,30 +180,16 @@ describe("real files", function()
     end
     assert.matches("^╭─ you · note", box_at(11), "the others stay open")
     vim.cmd("Purr collapse!")
-    assert.matches("^▸ c3 · note  From the diff tab", box_at(11))
-    vim.cmd("Purr diff")
-    local st = dv.state
-    local l = require("purr.model").find(st.model, "app/handlers/notebooks.py", "head", 20)
-    local m = vim.api.nvim_buf_get_extmarks(st.buf, vim.api.nvim_create_namespace("purr.comments"),
-      { l - 1, 0 }, { l - 1, -1 }, { details = true })[1]
-    assert.equal(1, #m[4].virt_lines)
-    vim.cmd("normal q")
+    assert.matches("^▸ c3 · note  A third", box_at(11))
     vim.cmd("Purr collapse!")
     assert.truthy(#virt_at(0, 19) > 1, "expanded again")
   end)
 
-  it(":Purr viewed shows in the diff tab's tree, and r there shows in the panel", function()
+  it(":Purr viewed marks the file in the panel and opens the next one", function()
     vim.cmd("Purr viewed")
     assert.truthy(review().viewed["app/handlers/notebooks.py"])
     assert.equal("app/legacy_acl.py", vim.b.purr_file)
-    vim.cmd("Purr diff")
-    local tl = vim.tbl_filter(function(l) return l:find("notebooks.py 3", 1, true) end,
-      vim.api.nvim_buf_get_lines(dv.state.tree.buf, 0, -1, false))
-    assert.matches("✓ M notebooks.py", tl[1], vim.inspect(vim.api.nvim_buf_get_lines(dv.state.tree.buf, 0, -1, false)))
-    vim.api.nvim_win_set_cursor(0, { 1, 0 }) -- app/authz.py's header
-    vim.cmd("normal r")
-    dv.close()
-    assert.contains(panel_lines(), "  ✓ A authz.py")
+    assert.contains(panel_lines(), "    ✓ M notebooks.py 3")
   end)
 end)
 
@@ -217,7 +199,7 @@ describe("the panel", function()
     assert.truthy(w)
     local wins = vim.api.nvim_tabpage_list_wins(0)
     assert.equal(w, wins[#wins], vim.inspect(vim.tbl_map(function(x) return { x, vim.fn.bufname(vim.api.nvim_win_get_buf(x)), vim.api.nvim_win_get_config(x).relative } end, wins)))
-    assert.equal({ 50, true }, { vim.api.nvim_win_get_width(w), vim.wo[w].winfixwidth })
+    assert.equal({ purr.config.panel_width, true }, { vim.api.nvim_win_get_width(w), vim.wo[w].winfixwidth })
     assert.equal({ true, true }, { vim.wo[w].wrap, vim.wo[w].breakindent }, "long lines wrap")
     assert.equal("Overview", panel_lines()[1])
   end)
@@ -250,6 +232,106 @@ describe("the panel", function()
     assert.falsy(panel.win())
     vim.cmd("Purr panel")
     assert.truthy(panel.win())
+  end)
+end)
+
+describe("side by side", function()
+  local function open(path)
+    vim.api.nvim_set_current_win(code)
+    for i, f in ipairs(purr.session.files) do
+      if f.path == path then ov.open_file(i, nil, true) end
+    end
+  end
+  local function base_win() return ov.state.split and ov.state.split.base end
+  --- Virtual lines on each row of `b` (every namespace: boxes, removed lines, padding).
+  local function virt_total(b)
+    local n = 0
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(b, -1, 0, -1, { details = true, type = "virt_lines" })) do
+      n = n + #m[4].virt_lines
+    end
+    return n
+  end
+
+  it(":Purr layout puts the base version left of the code, both in diff mode", function()
+    open("app/handlers/notebooks.py")
+    local head = buf()
+    vim.cmd("Purr layout")
+    local bw = base_win()
+    assert.truthy(bw)
+    assert.equal({ code, bw }, { vim.api.nvim_get_current_win(), vim.fn.win_getid(vim.fn.winnr("h")) })
+    local bb = vim.api.nvim_win_get_buf(bw)
+    assert.equal({ "app/handlers/notebooks.py", "base" }, { vim.b[bb].purr_file, vim.b[bb].purr_side })
+    assert.equal({ true, true, true, true }, { vim.wo[bw].diff, vim.wo[code].diff, vim.wo[code].scrollbind, vim.wo[bw].cursorbind })
+    assert.matches("DiffAdd:PurrAdded", vim.wo[code].winhighlight)
+    assert.matches("DiffAdd:PurrRemoved", vim.wo[bw].winhighlight)
+    -- diff mode shows the changes: no tints, no removed lines as virtual lines
+    assert.equal({ {}, {} }, { tinted(head, "PurrAdded"), tinted(bb, "PurrRemoved") })
+    assert.equal(nil, virt_at(head, 2)[1])
+    -- the base window is never the code window, and has the file keys
+    vim.api.nvim_set_current_win(bw)
+    assert.equal(code, ov.code_win())
+    assert.truthy(has_key(bb, "next"))
+  end)
+
+  it("each side shows its own boxes, padded to stay aligned", function()
+    local bb, head = vim.api.nvim_win_get_buf(base_win()), vim.api.nvim_win_get_buf(code)
+    -- c2 is on base line 19, c1 on head line 20
+    assert.matches("The old check", table.concat(virt_at(bb, 18), " "))
+    assert.matches("Check the order", table.concat(virt_at(head, 19), " "))
+    assert.falsy(table.concat(virt_at(head, 18), " "):find("The old check"))
+    assert.truthy(virt_total(head) > 0)
+    assert.equal(virt_total(head), virt_total(bb))
+    -- a comment made in the base window is on the base side
+    vim.api.nvim_set_current_win(base_win())
+    vim.api.nvim_win_set_cursor(0, { 3, 0 })
+    vim.cmd("Purr comment")
+    type_and_save("The old import.")
+    local cs = review().comments
+    assert.equal({ 3, "base" }, { cs[#cs].line, cs[#cs].side })
+    assert.equal(virt_total(head), virt_total(bb))
+    vim.api.nvim_set_current_win(code)
+  end)
+
+  it("a file with one side, or one outside the review, closes the base window", function()
+    open("app/authz.py") -- added
+    assert.equal({ nil, false }, { base_win(), vim.wo[code].diff })
+    assert.truthy(#tinted(0, "PurrAdded") > 0, "inline for an added file")
+    open("app/handlers/notebooks.py")
+    assert.truthy(base_win())
+    vim.cmd("edit " .. dir .. "/README.md")
+    assert.equal({ nil, false }, { base_win(), vim.wo[code].diff })
+    open("app/repo/notebooks.py")
+    assert.truthy(base_win())
+  end)
+
+  it("closing the base window by hand leaves diff mode", function()
+    local wins = #vim.api.nvim_tabpage_list_wins(0)
+    vim.api.nvim_win_close(base_win(), true)
+    vim.wait(100, function() return ov.state.split == nil end)
+    assert.equal({ nil, false, wins - 1 }, { ov.state.split, vim.wo[code].diff, #vim.api.nvim_tabpage_list_wins(0) })
+    open("app/handlers/notebooks.py")
+    assert.truthy(base_win(), "the next file splits again")
+  end)
+
+  it(":Purr layout back to inline; layout = \"side_by_side\" starts that way", function()
+    vim.cmd("Purr layout")
+    assert.equal({ nil, false }, { base_win(), vim.wo[code].diff })
+    assert.equal(7, #tinted(0, "PurrAdded"))
+    purr.setup({ layout = "side_by_side" })
+    vim.fn.chdir(dir)
+    vim.cmd("Purr close")
+    vim.cmd("Purr")
+    vim.fn.chdir(cwd)
+    assert.equal("side_by_side", ov.state.layout)
+    open("app/handlers/notebooks.py")
+    assert.truthy(base_win())
+    local bw = base_win()
+    vim.cmd("Purr close")
+    assert.equal({ false, false }, { vim.api.nvim_win_is_valid(bw), vim.wo[code].diff })
+    purr.setup({})
+    vim.fn.chdir(dir)
+    vim.cmd("Purr")
+    vim.fn.chdir(cwd)
   end)
 end)
 
@@ -301,11 +383,11 @@ describe("with the demo guide", function()
       return #s
     end
     local narrow = fits()
-    vim.api.nvim_win_set_width(w, 70)
+    vim.api.nvim_win_set_width(w, 50)
     require("purr.overview").resized({ w }) -- headless: no redraw fires WinResized
     local wide = fits()
     assert.truthy(wide < narrow, ("%d < %d"):format(wide, narrow))
-    vim.api.nvim_win_set_width(w, 50)
+    vim.api.nvim_win_set_width(w, purr.config.panel_width)
   end)
 end)
 

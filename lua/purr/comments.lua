@@ -1,6 +1,6 @@
 -- Comments: the pure part (ids, locations, comments.md, open/resolve) used by the plugin and `purr`, then the UI: the
--- write float with its type picker, GitHub-style boxes under the anchored
--- line, the list float, ]n/[n, the quickfix list and `y`.
+-- write float with its type picker, the GitHub-style boxes overlay.lua draws
+-- under the anchored line, the list float and the quickfix list.
 local store = require("purr.store")
 
 local M = {}
@@ -267,9 +267,7 @@ end
 -- UI -------------------------------------------------------------------------------------
 
 local ns = vim.api.nvim_create_namespace("purr.comments")
-local function dv() return require("purr.diffview") end
 local function notify(msg, level) require("purr").notify(msg, level) end
-local function model() return require("purr.model") end
 
 function M.set_hl()
   local function set(name, link) vim.api.nvim_set_hl(0, name, { link = link, default = true }) end
@@ -296,22 +294,6 @@ function M.set_hl()
   set("PurrSectionTitle", "Title")
 end
 
---- The diff buffer line comment `c` shows under, or nil.
-function M.anchor(st, c)
-  if not c.file then return nil end
-  local i = model().file_index(st.model, c.file)
-  if not i then return nil end
-  if c.fileLevel then return st.model.files[i].start end
-  return model().find(st.model, c.file, c.side, c.endLine or c.line)
-end
-
---- The diff buffer line AI finding `f` shows under, or nil.
-function M.finding_anchor(st, f)
-  if not st.buf then return nil end -- real files (overlay.lua) place findings themselves
-  if not model().file_index(st.model, f.file) then return nil end
-  return model().find(st.model, f.file, f.side or "head", f.endLine or f.line)
-end
-
 local function guide() return require("purr.guide") end
 
 --- A finding's state for its box: "open", "dismissed" or the promoted comment's id.
@@ -321,85 +303,8 @@ function M.finding_state(review, f)
   return (review.dismissed or {})[f.id] and "dismissed" or "open"
 end
 
---- Comments shown under buffer line `l`.
-function M.at(st, l)
-  return vim.tbl_filter(function(c) return M.anchor(st, c) == l end, st.review.comments)
-end
-
---- AI findings shown under buffer line `l`.
-function M.findings_at(st, l)
-  local g = st.session.guide
-  return vim.tbl_filter(function(f) return M.finding_anchor(st, f) == l end, g and g.findings or {})
-end
-
-local function box_width(st)
-  local w = dv().center_win(st)
-  local cols = w and vim.api.nvim_win_get_width(w) or 80
-  return math.max(24, math.min(76, cols - (2 * st.model.width + 3) - 3))
-end
-
---- Draw the guide summaries, the finding and comment boxes, the tree counts
---- and the overview from `st.review` and the guide.
---- Side by side (`st.split`): each side draws what is on it (`st.layout`),
---- then the sides are padded to stay aligned.
-function M.render(st)
-  if st.split and not st.layout then
-    for _, side in ipairs({ "base", "head" }) do M.render(dv().view(st, side)) end
-    return dv().pad(st)
-  end
-  -- on this side of a side-by-side layout (always, in unified)?
-  local function here(side) return not st.layout or ((side == "base") == (st.layout == "base")) end
-  M.set_hl()
-  vim.api.nvim_buf_clear_namespace(st.buf, ns, 0, -1)
-  local by_line, counts = {}, {}
-  local function at(l)
-    by_line[l] = by_line[l] or { summary = {}, findings = {}, comments = {} }
-    return by_line[l]
-  end
-  local g = st.session.guide
-  local width = box_width(st)
-  if g then
-    for _, e in ipairs(st.model.files) do
-      local entry = guide().entry(g, e.file)
-      if entry and (entry.summary or entry.check) and here("head") then at(e.start).summary = M.summary_lines(entry, width) end
-    end
-    for _, f in ipairs(g.findings or {}) do
-      local l = M.finding_anchor(st, f)
-      if l then
-        if here(f.side) then table.insert(at(l).findings, f) end
-        if guide().open(st.review, f) then
-          local p = st.model.files[st.model.rows[l].file].file.path
-          counts[p] = (counts[p] or 0) + 1
-        end
-      end
-    end
-  end
-  for _, c in ipairs(st.review.comments) do
-    local l = M.anchor(st, c)
-    if l and here(c.side) then table.insert(at(l).comments, c) end
-    if c.file and c.status ~= "resolved" then counts[c.file] = (counts[c.file] or 0) + 1 end
-  end
-  for l, item in pairs(by_line) do
-    local virt = vim.list_extend({}, item.summary)
-    for _, f in ipairs(item.findings) do
-      vim.list_extend(virt, M.finding_box(f, width, M.finding_state(st.review, f), M.is_collapsed(st.session, f, true)))
-    end
-    for _, c in ipairs(item.comments) do vim.list_extend(virt, M.box(c, width, M.is_collapsed(st.session, c))) end
-    vim.api.nvim_buf_set_extmark(st.buf, ns, l - 1, 0, { virt_lines = virt })
-  end
-  if st.tree then
-    st.tree.counts = counts
-    require("purr.tree").render(st)
-  else
-    st.tree = { collapsed = {}, counts = counts } -- tree.open keeps it
-  end
-  if st.overview and st.overview.buf and vim.api.nvim_buf_is_valid(st.overview.buf) then
-    require("purr.overview").render(st)
-  end
-end
-
---- Reload review.json, apply `fn(review)`, save and redraw both views.
---- `st` is the diff tab's state or the real files' { session, review }.
+--- Reload review.json, apply `fn(review)`, save and redraw.
+--- `st` is { session, review }.
 local function change(st, fn)
   local t, top = st.session.target, st.session.top
   local review = store.read_review(top, t.key) or st.review
@@ -409,36 +314,12 @@ local function change(st, fn)
   if not ok then notify(err, vim.log.levels.ERROR) end
   local purr = require("purr")
   if purr.session == st.session then return purr.review_changed(review) end
-  if st.buf then M.render(st) end
 end
 
 local function find(review, id)
   for i, c in ipairs(review.comments) do
     if c.id == id then return c, i end
   end
-end
-
---- The anchor for buffer lines `l1..l2`: { file, line, endLine?, side } or nil, err.
-function M.anchor_for(st, l1, l2)
-  local m = st.model
-  local r1, r2 = m.rows[l1], m.rows[l2]
-  if not (r1 and r2) then return nil end
-  if r1.file ~= r2.file then return nil, "a comment range must stay in one file" end
-  local f = m.files[r2.file].file
-  -- the side of the last numbered line; the range is its lines on that side
-  local side
-  for l = l2, l1, -1 do
-    if m.rows[l].side then side = m.rows[l].side; break end
-  end
-  if not side then return { file = f.path, fileLevel = true } end
-  local key = side == "base" and "old" or "new"
-  local lo, hi
-  for l = l1, l2 do
-    local r = m.rows[l]
-    local n = r[key]
-    if n and (r.side == side or r.kind == "ctx") then lo, hi = lo or n, n end
-  end
-  return { file = f.path, line = lo, endLine = hi ~= lo and hi or nil, side = side }
 end
 
 -- The write float ------------------------------------------------------------------------
@@ -512,27 +393,6 @@ function M.write(st, opts)
   return win
 end
 
---- `c` on the cursor line (or `l1..l2` from visual mode).
-function M.comment(l1, l2)
-  local st = dv().state
-  l1 = l1 or vim.api.nvim_win_get_cursor(0)[1]
-  l2 = l2 or l1
-  if l2 < l1 then l1, l2 = l2, l1 end
-  local a, err = M.anchor_for(st, l1, l2)
-  if not a then return err and notify(err, vim.log.levels.WARN) end
-  vim.api.nvim_win_set_cursor(0, { l2, 0 })
-  return M.write(st, { anchor = a })
-end
-
---- `C`: a comment on the cursor's file.
-function M.comment_file()
-  local st = dv().state
-  local r = st.model.rows[vim.api.nvim_win_get_cursor(0)[1]]
-  if not r then return end
-  vim.api.nvim_win_set_cursor(0, { st.model.files[r.file].start, 0 })
-  return M.write(st, { anchor = { file = st.model.files[r.file].file.path, fileLevel = true } })
-end
-
 -- The list float -------------------------------------------------------------------------
 
 local severity_type = { required = "issue", optional = "suggestion", nit = "note" }
@@ -550,8 +410,6 @@ function M.promote(st, id)
   if not f then return end
   local body = f.title .. "\n\n" .. f.body
   if f.suggestion then body = body .. "\n\nSuggestion:\n" .. f.suggestion end
-  local l = M.finding_anchor(st, f)
-  if l then pcall(vim.api.nvim_win_set_cursor, 0, { l, 0 }) end
   return M.write(st, { anchor = { file = f.file, line = f.line, endLine = f.endLine, side = f.side or "head", finding = f.id },
     type = severity_type[f.severity], body = body })
 end
@@ -564,18 +422,8 @@ function M.dismiss(st, id)
   end)
 end
 
---- `<CR>` on a line with comments or AI findings: a float listing them;
---- e/d/x on comments, p/x on findings, q. Returns the window or nil.
-function M.show(l)
-  local st = dv().state
-  l = l or vim.api.nvim_win_get_cursor(0)[1]
-  local list, findings = M.at(st, l), M.findings_at(st, l)
-  if #list + #findings == 0 then return nil end
-  return M.float(st, list, findings)
-end
-
---- The list float for comments `list` and guide `findings` (diff tab state or
---- real files' { session, review }).
+--- `<CR>` on a box: a float listing comments `list` and guide `findings`
+--- (`st` = { session, review }); e/d/x on comments, p/x on findings, a, q.
 function M.float(st, list, findings)
   findings = findings or {}
   local width = math.max(50, math.min(80, vim.api.nvim_win_get_width(0) - 8))
@@ -608,7 +456,7 @@ function M.float(st, list, findings)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modifiable, vim.bo[buf].bufhidden = false, "wipe"
   for _, h in ipairs(hls) do vim.api.nvim_buf_set_extmark(buf, ns, h[1], 0, { line_hl_group = h[2] }) end
-  local diff_win = vim.api.nvim_get_current_win()
+  local code_win = vim.api.nvim_get_current_win()
   local footer = #findings > 0 and " p make it yours · x dismiss · e d x on comments · a ask · q "
     or " e edit · d delete · x resolve · a ask · q close "
   local win = vim.api.nvim_open_win(buf, true, { relative = "cursor", row = 1, col = 0, width = width,
@@ -631,7 +479,7 @@ function M.float(st, list, findings)
   vim.keymap.set("n", "e", on_comment(function(cid)
     local c = find(st.review, cid)
     close()
-    vim.api.nvim_set_current_win(diff_win)
+    vim.api.nvim_set_current_win(code_win)
     M.write(st, { anchor = c, type = c.type, body = c.body, id = c.id })
   end), o)
   vim.keymap.set("n", "d", on_comment(function(cid)
@@ -654,14 +502,14 @@ function M.float(st, list, findings)
     local w = who()
     if not w.finding then return notify("p works on an AI finding") end
     close()
-    vim.api.nvim_set_current_win(diff_win)
+    vim.api.nvim_set_current_win(code_win)
     M.promote(st, w.finding)
   end, o)
   vim.keymap.set("n", "a", function()
     local w = who()
     local x = w.finding and find_finding(st, w.finding) or (w.comment and find(st.review, w.comment))
     close()
-    vim.api.nvim_set_current_win(diff_win)
+    vim.api.nvim_set_current_win(code_win)
     if x then require("purr.ask").ask_about(x) end
   end, o)
   return win
@@ -669,12 +517,8 @@ end
 
 -- Collapse / expand ------------------------------------------------------------------------
 
---- Redraw the boxes in the diff tab and the real files.
-function M.redraw(session)
-  local st = dv().state
-  if st and st.session == session and st.buf then M.render(st) end
-  require("purr.overlay").refresh()
-end
+--- Redraw the boxes.
+function M.redraw() require("purr.overlay").refresh() end
 
 --- Collapse (or expand) `comments`, `findings` and guide `sections`; with
 --- `all`, every box of the session instead. Notifies when there is nothing to collapse.
@@ -687,70 +531,20 @@ function M.collapse(session, comments, findings, all, sections)
   end
   if #comments + #findings + #sections == 0 then return notify(all and "no comments" or "no comment or finding on this line") end
   M.set_collapsed(session, comments, findings, sections)
-  M.redraw(session)
+  M.redraw()
 end
 
---- x / X in the diff tab: the boxes under the cursor line, or all of them.
-function M.collapse_here(all)
-  local st = dv().state
-  local l = vim.api.nvim_win_get_cursor(0)[1]
-  M.collapse(st.session, M.at(st, l), M.findings_at(st, l), all)
-end
-
--- Navigation, quickfix, copy -------------------------------------------------------------
-
---- `]n` / `[n`: the next / previous line with comments or AI findings.
-function M.step(dir)
-  local st = dv().state
-  local seen, list = {}, {}
-  local function mark(l) if l and not seen[l] then seen[l] = true; table.insert(list, l) end end
-  for _, c in ipairs(st.review.comments) do mark(M.anchor(st, c)) end
-  for _, f in ipairs(st.session.guide and st.session.guide.findings or {}) do mark(M.finding_anchor(st, f)) end
-  table.sort(list)
-  local l = model().step(list, vim.api.nvim_win_get_cursor(0)[1], dir)
-  if l then
-    vim.cmd("silent! " .. l .. "foldopen")
-    vim.api.nvim_win_set_cursor(0, { l, 0 })
-  end
-end
-
---- Jump the diff to comment `id`.
-function M.jump_to(id)
-  local st = dv().state
-  local c = find(st.review, id)
-  local l = c and M.anchor(st, c)
-  if not l then return end
-  dv().show_diff()
-  vim.cmd("silent! " .. l .. "foldopen")
-  vim.api.nvim_win_set_cursor(0, { l, 0 })
-end
-
---- `:Purr comments`: the open comments in the quickfix list (the diff lines
---- while a review is open, else the real files).
+--- `:Purr comments`: the open comments in the quickfix list.
 function M.quickfix(top, review)
-  local st = dv().state
   local items = {}
   for _, c in ipairs(M.open_list(review.comments)) do
     local text = ("[%s] %s: %s"):format(c.id, c.type, (vim.split(c.body or "", "\n")[1]))
-    local l = st and M.anchor(st, c)
-    if l then
-      table.insert(items, { bufnr = st.buf, lnum = l, text = M.location(c) .. "  " .. text })
-    elseif c.file then
+    if c.file then
       table.insert(items, { filename = top .. "/" .. c.file, lnum = c.line or 1, text = text })
     end
   end
   vim.fn.setqflist({}, " ", { title = "purr comments", items = items })
   return items
-end
-
---- `y`: comments.md into the unnamed and clipboard registers.
-function M.copy()
-  local st = dv().state
-  local text = table.concat(M.markdown(st.session.target, st.review.comments), "\n") .. "\n"
-  vim.fn.setreg('"', text)
-  if vim.fn.has("clipboard") == 1 then pcall(vim.fn.setreg, "+", text) end
-  notify(("copied %d open comments"):format(#M.open_list(st.review.comments)))
-  return text
 end
 
 return M

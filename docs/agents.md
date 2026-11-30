@@ -98,7 +98,7 @@ notes and inline **findings**. Everything except `version`, `target` and
   "files": [{                // optional per-file notes, in reading order
     "path": "src/api/events.go",
     "tier": "read",
-    "summary": "one or two lines, shown under the file's header",
+    "summary": "one or two lines, shown above the file's first line",
     "check": "optional"
   }],
   "findings": [{
@@ -118,7 +118,8 @@ tests and docs). Each hunk range is in head line numbers (or base line
 numbers with `side: "base"`, for deleted code) and selects every diff hunk it
 overlaps. A diff hunk in two sections is shown in both. Hunks that no section
 covers are listed under "Other changes". Put generated code, lockfiles and
-mechanical changes in `skim` or `trust` sections; `trust` starts folded.
+mechanical changes in `skim` or `trust` sections; they are listed under "Skim
+or trust".
 
 **Review order.** With sections, next/previous step through the sections'
 hunks. Without sections but with `files[]`, files follow that order and

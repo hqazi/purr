@@ -89,7 +89,6 @@ end)
 -- Headless on the demo repo ----------------------------------------------------------
 
 local purr = require("purr")
-local dv = require("purr.diffview")
 local store = require("purr.store")
 local dir = vim.fn.tempname()
 assert(vim.system({ root .. "/fixtures/make-demo-repo.sh", dir }):wait().code == 0)
@@ -100,116 +99,7 @@ local key = "branch-feature-notebook-members"
 vim.fn.mkdir(store.dir(dir, key), "p")
 vim.fn.writefile(vim.fn.readfile(root .. "/fixtures/demo-guide.json"), store.dir(dir, key) .. "/guide.json")
 
-local function open()
-  local cwd = vim.fn.getcwd()
-  vim.fn.chdir(dir)
-  vim.cmd("Purr close")
-  vim.cmd("Purr")
-  vim.cmd("Purr diff")
-  vim.fn.chdir(cwd)
-  return dv.state
-end
 local function lines(b) return vim.api.nvim_buf_get_lines(b, 0, -1, false) end
-local function headers(st)
-  local out = {}
-  for l, r in ipairs(st.model.rows) do
-    if r.kind == "section" or r.kind == "file" then table.insert(out, st.model.lines[l]) end
-  end
-  return out
-end
-
-describe("guide order in the diff tab", function()
-  local st = open()
-  it("groups the buffer by section, with a shared hunk in two sections and Other changes", function()
-    assert.equal({
-      "▾ 1. Routes: the read handlers call can_read  read · entry point", "  app/handlers/notebooks.py",
-      "▾ 4. Data: owners backfilled, shared_with dropped  read · migration · data loss", "  migrations/0007_notebook_members.sql  added",
-      "▾ 2. Policy: authz.can_read  read · logic", "  app/authz.py  added", "  app/handlers/notebooks.py",
-      "▾ 3. Repo: membership queries  read · data", "  app/repo/notebooks.py",
-      "▾ 5. Legacy ACL and docs  skim", "  app/legacy_acl.py  deleted", "  docs/api.md → docs/notebooks.md  renamed",
-      "▾ 6. Generated API types  trust", "  app/generated/api_types.py",
-      "▾ Other changes", "  tests/test_notebooks_authz.py  added",
-    }, headers(st))
-    -- the handlers hunk shows in sections 1 and 2
-    local e = st.model.files[1]
-    assert.equal("app/handlers/notebooks.py", e.file.path)
-    assert.equal(2, #e.spans)
-    -- why / check as virtual lines under the section header
-    local ns = vim.api.nvim_get_namespaces()["purr.diff"]
-    local virt = {}
-    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(st.buf, ns, { 0, 0 }, { 0, -1 }, { details = true })) do
-      for _, vl in ipairs(m[4].virt_lines or {}) do table.insert(virt, vl[1][1]) end
-    end
-    assert.contains(virt, "    ? Does every read path still filter by can_read?")
-    -- the trust section starts folded
-    assert.truthy(vim.fn.foldclosed(st.model.sections[6].start) ~= -1)
-  end)
-
-  it("shows the sections in the tree, and <CR> on one jumps there", function()
-    local t = lines(st.tree.buf)
-    assert.equal({ "Overview", "To read", "  1. Routes: the read handlers call can_read", "    M notebooks.py 2 app/handlers" },
-      vim.list_slice(t, 1, 4))
-    assert.contains(t, "  6. Generated API types · trust")
-    assert.contains(t, "  Other changes")
-    assert.contains(t, "    A test_notebooks_authz.py tests")
-    local tw = require("purr.tree").win(st)
-    vim.api.nvim_set_current_win(tw)
-    for l, s in ipairs(t) do
-      if s == "  2. Policy: authz.can_read" then vim.api.nvim_win_set_cursor(tw, { l, 0 }) end
-    end
-    require("purr.tree").select()
-    assert.equal(st.model.sections[3].start, vim.api.nvim_win_get_cursor(0)[1])
-  end)
-
-  it("O goes to file order and back, keeping the cursor on the same diff line", function()
-    local l = model.find(st.model, "app/repo/notebooks.py", "head", 24)
-    vim.api.nvim_win_set_cursor(0, { l, 0 })
-    dv.toggle_order()
-    assert.equal(0, #st.model.sections)
-    assert.equal("  M notebooks.py 2 app/handlers", lines(st.tree.buf)[3]) -- files[] order
-    local l2 = vim.api.nvim_win_get_cursor(0)[1]
-    assert.equal({ path = "app/repo/notebooks.py", side = "head", line = 24 }, model.position(st.model, l2))
-    dv.toggle_order()
-    assert.equal(6 + 1, #st.model.sections)
-    assert.equal(l, vim.api.nvim_win_get_cursor(0)[1])
-  end)
-
-  it("marks sections viewed, rolls up to files, and keeps it across a reopen", function()
-    vim.api.nvim_win_set_cursor(0, { st.model.sections[2].start, 0 })
-    dv.toggle_viewed() -- section 4: the migration, its only file
-    assert.equal(st.model.sections[3].start, vim.api.nvim_win_get_cursor(0)[1])
-    local r = store.read_review(dir, key)
-    assert.truthy(r.sections.s4)
-    assert.truthy(r.viewed["migrations/0007_notebook_members.sql"])
-    -- the handlers are in sections 1 and 2: viewed only when both are
-    dv.toggle_viewed() -- section 2
-    assert.equal(nil, store.read_review(dir, key).viewed["app/handlers/notebooks.py"])
-    vim.api.nvim_win_set_cursor(0, { st.model.sections[1].start, 0 })
-    dv.toggle_viewed()
-    r = store.read_review(dir, key)
-    assert.truthy(r.viewed["app/handlers/notebooks.py"])
-    assert.truthy(r.viewed["app/authz.py"], vim.inspect(r))
-    st = open()
-    assert.equal("viewed", st.model.sections[2].viewed)
-    assert.truthy(vim.fn.foldclosed(st.model.sections[2].start) ~= -1)
-    assert.matches("^✓ 4%. Data", lines(st.tree.buf)[5])
-    assert.equal("3/8 viewed", lines(st.tree.buf)[#lines(st.tree.buf)])
-    -- unmarking a section unmarks its files
-    vim.api.nvim_win_set_cursor(0, { st.model.sections[1].start, 0 })
-    dv.toggle_viewed()
-    assert.equal(nil, store.read_review(dir, key).viewed["app/handlers/notebooks.py"])
-  end)
-
-  it("lists the sections in the overview", function()
-    require("purr.overview").show(st)
-    local o = lines(st.overview.buf)
-    assert.contains(o, "  [x] 4. Data: owners backfilled, shared_with dropped")
-    assert.contains(o, "  [ ] 6. Generated API types  trust")
-    assert.contains(o, "  [ ] Other changes")
-  end)
-  dv.close()
-end)
-
 describe("guide order in real files", function()
   local ov = require("purr.overlay")
   local function name() return vim.api.nvim_buf_get_name(0) end
@@ -257,6 +147,25 @@ describe("guide order in real files", function()
     assert.truthy(r.viewed["app/authz.py"], vim.inspect(r))
     assert.equal(nil, r.viewed["app/handlers/notebooks.py"]) -- section 1 is not viewed yet
     assert.equal(dir .. "/app/repo/notebooks.py", name())
+  end)
+  it("rolls up to a file once every section covering it is viewed, and keeps it across a reopen", function()
+    ov.open_section(1)
+    vim.cmd("Purr viewed") -- section 1: the handlers' other section
+    local r = store.read_review(dir, key)
+    assert.truthy(r.sections.s1)
+    assert.truthy(r.viewed["app/handlers/notebooks.py"])
+    vim.cmd("Purr close")
+    vim.cmd("Purr")
+    local t = lines(require("purr.panel").state.pst.tree.buf)
+    assert.matches("^✓ 1%. Routes", t[3])
+    assert.contains(t, "  6. Generated API types · trust")
+    assert.contains(t, "  Other changes")
+    assert.contains(t, "    A test_notebooks_authz.py tests")
+    assert.equal("2/8 viewed", t[#t])
+    -- unmarking a section unmarks its files
+    ov.open_section(1)
+    vim.cmd("Purr viewed")
+    assert.equal(nil, store.read_review(dir, key).viewed["app/handlers/notebooks.py"])
     vim.cmd("Purr close")
   end)
 end)

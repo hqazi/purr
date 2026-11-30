@@ -29,8 +29,9 @@ isn't, purr works the same way.
 - **Review in the real files:** added lines are tinted, removed lines show
   as virtual lines, and every buffer of a changed file gets the overlay
   however you opened it.
-- **A diff tab** for the whole change at once: a file tree, unified or
-  side-by-side layout, treesitter syntax colours and word-level diff.
+- **Inline or side by side:** one setting (or `:Purr layout`) puts the base
+  version in a window on the left, in Neovim's diff mode, with changed words
+  marked.
 - **Viewed marks** like GitHub's: a file that changes after you viewed it
   shows as unviewed again.
 - **Inline comments** with types (`issue`, `suggestion`, `question`, `note`,
@@ -55,7 +56,6 @@ isn't, purr works the same way.
   posting reviews.
 - Optional: the [`claude`](https://docs.anthropic.com/en/docs/claude-code)
   CLI, logged in, for chats.
-- Optional: treesitter parsers, for syntax colours in the diff tab.
 
 Run `:checkhealth purr` to see what purr found.
 
@@ -136,13 +136,13 @@ has a `:Purr` subcommand that works from any window:
 | `<leader>rn` / `<leader>rp` | next / previous file (or section hunk) in review order | `:Purr next` / `:Purr prev` |
 | `<leader>rv` | toggle viewed, open the next unviewed | `:Purr viewed` |
 | `<leader>rd` | overlay on / off | `:Purr overlay` |
+| `<leader>rs` | inline ↔ side by side | `:Purr layout [inline\|side_by_side]` |
 | `<leader>rc` / `<leader>rC` | comment on the line or selection / on the file | `:[range]Purr comment[!]` |
 | `<CR>` | on a comment or finding box: open its float | |
 | `<leader>rh` / `<leader>rH` | collapse / expand the boxes (comments, findings, guide sections) on the line / all boxes | `:Purr collapse[!]` |
 | `<leader>ra` / `<leader>rA` | ask Claude (`A`: the stronger model) | `:[range]Purr ask[!]` |
 | `]n` / `[n` | next / previous comment or finding | |
 | `<leader>ro` | the Overview in the panel | `:Purr overview` |
-| `<leader>rD` | the diff tab at this line | `:Purr diff` |
 | `<leader>r<Tab>` | show / hide the panel | `:Purr panel [files\|overview\|chat]` |
 
 More commands: `:Purr chat` (show or hide the chat), `:Purr threads` (chats
@@ -153,33 +153,21 @@ in the quickfix list), `:Purr comments` (open comments in the quickfix list),
 In the comment float, `<C-t>` cycles the type and `<C-s>` or `:w` saves. In
 the list float (`<CR>` on a box), `e` edits, `d` deletes and `x` resolves.
 On an AI finding, `p` turns it into your own comment and `x` dismisses it.
+In the chat, `<C-c>` stops a running answer.
 
-## The diff tab
+### Inline or side by side
 
-`:Purr diff` opens a tab with purr's file tree and one diff of every file,
-for the whole change at once, removed files and renames.
+Inline (the default) draws the diff over the file: added lines tinted,
+removed lines as virtual lines above where they were. Side by side opens a
+modified file's base version, read-only, in a window on the left. Both
+windows use Neovim's diff mode, so they scroll together and changed words
+are marked, and each side shows its own comment boxes, padded to stay
+aligned. Comment in the left window to comment on the base side. Added and
+removed files show in one window, and closing either window goes back to
+one.
 
-| Key | Does |
-|---|---|
-| `]` / `[` | next / previous hunk |
-| `}` / `{` | next / previous file |
-| `]n` / `[n` | next / previous comment or finding |
-| `r` | toggle viewed, jump to the next unviewed |
-| `c` / `C` | comment on the line or selection / on the file |
-| `<CR>` | open the comments float; on a header, fold |
-| `a` / `A` | ask Claude (`A`: stronger model) |
-| `<Tab>` / `<C-c>` | show / hide the chat; cancel an answer |
-| `gd` `gD` `gI` `gr` `gy` `K` | jump to the real file here and run the key there (LSP works) |
-| `gf` | open the real file at this line (`<C-o>` comes back) |
-| `O` | file order ↔ guide order |
-| `o` | the Overview |
-| `s` | unified ↔ side-by-side |
-| `x` / `X` | collapse / expand the boxes on the line / all boxes |
-| `y` | copy the open comments as markdown |
-| `S` | submit the review to GitHub |
-| `R` | refresh |
-| `?` | help |
-| `q` | close the tab and return to the real file |
+Pick it with `setup({ layout = "side_by_side" })`, or switch during a
+session with `<leader>rs` or `:Purr layout`.
 
 ## Agents: guides and comments
 
@@ -238,28 +226,19 @@ These are the defaults:
 
 ```lua
 require("purr").setup({
+  layout = "inline",     -- or "side_by_side"
   -- keys on changed files while a session is open
   file_keys = {
     next = "<leader>rn", prev = "<leader>rp", viewed = "<leader>rv", overlay = "<leader>rd",
-    comment = "<leader>rc", comment_file = "<leader>rC", ask = "<leader>ra", ask_strong = "<leader>rA",
-    overview = "<leader>ro", diff = "<leader>rD", panel = "<leader>r<Tab>",
+    layout = "<leader>rs", comment = "<leader>rc", comment_file = "<leader>rC", ask = "<leader>ra",
+    ask_strong = "<leader>rA", overview = "<leader>ro", panel = "<leader>r<Tab>",
     collapse = "<leader>rh", collapse_all = "<leader>rH",
     next_comment = "]n", prev_comment = "[n",
   },
-  -- keys in the diff tab
-  keys = {
-    next_hunk = "]", prev_hunk = "[", next_file = "}", prev_file = "{", viewed = "r",
-    toggle = "<CR>", open_file = "gf", overview = "o", refresh = "R", help = "?", close = "q",
-    comment = "c", comment_file = "C", next_comment = "]n", prev_comment = "[n", copy = "y", submit = "S",
-    order = "O", layout = "s", collapse = "x", collapse_all = "X",
-    ask = "a", ask_strong = "A", chat = "<Tab>", cancel = "<C-c>",
-  },
-  -- diff-tab keys that jump to the real file and run there (LSP, pickers…)
-  code_keys = { "gd", "gD", "gI", "gr", "gy", "K" },
-  tree_width = 32,       -- file tree in the diff tab
+  keys = { cancel = "<C-c>" }, -- in the chat: stop the answer
   panel_width = 70,      -- the Purr panel
   model = "sonnet",      -- chat model
-  strong_model = "opus", -- chat model for A / :Purr ask!
+  strong_model = "opus", -- chat model for <leader>rA / :Purr ask!
   claude = "claude",     -- the claude CLI
 })
 ```

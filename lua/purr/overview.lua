@@ -1,13 +1,11 @@
 -- The overview: a header for the target, the guide's sections, the PR
 -- description with markdown highlighting or the commit subjects, then the
--- comments. Shown in the centre window; `o` goes back and forth.
+-- comments. Shown in the Purr panel's overview view.
 local git = require("purr.git")
 
 local M = {}
 
 local ns = vim.api.nvim_create_namespace("purr.overview")
-
-local function dv() return require("purr.diffview") end
 
 local function short(oid) return oid and oid:sub(1, 7) or "?" end
 
@@ -27,7 +25,7 @@ local function viewed_count(m)
   return n, #m.files
 end
 
---- The overview's content for `st` (diffview state), prose wrapped to fit
+--- The overview's content for `st` (the panel's state), prose wrapped to fit
 --- `width` text columns (default 80):
 ---   { lines, right = text right-aligned on line 1, hls = { { line, s, e, group } },
 ---     md = { first, last } (0-based lines of the description, or nil), indent }
@@ -275,7 +273,7 @@ local shown = setmetatable({}, { __mode = "v" })
 function M.render(st)
   require("purr.comments").set_hl()
   local ov = st.overview
-  local w = st.tab and dv().center_win(st) or vim.fn.bufwinid(ov.buf) -- the panel has no tab
+  local w = vim.fn.bufwinid(ov.buf)
   local rw = w and w > 0 and vim.api.nvim_win_get_buf(w) == ov.buf and w or nil
   ov.width = rw and vim.api.nvim_win_get_width(rw) - ((vim.fn.getwininfo(rw)[1] or {}).textoff or 0) or nil
   shown[ov.buf] = st
@@ -295,58 +293,6 @@ function M.render(st)
   if w and w > 0 and vim.api.nvim_win_get_buf(w) == ov.buf then M.fold_description(st, w) end
 end
 
-local win_opts = {
-  number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", wrap = true,
-  linebreak = true, list = false, spell = false, cursorline = false, statuscolumn = " ",
-  fillchars = "eob: ,fold: ",
-  foldenable = false, conceallevel = 0,
-}
-
-local function new_buf(st)
-  local buf = vim.api.nvim_create_buf(false, true)
-  pcall(vim.api.nvim_buf_set_name, buf, "purr: " .. st.session.target.key .. " overview")
-  vim.bo[buf].bufhidden, vim.bo[buf].modifiable, vim.bo[buf].filetype = "hide", false, "purr-overview"
-  local k = require("purr").config.keys
-  local function map(lhs, fn, desc)
-    if lhs and lhs ~= "" then vim.keymap.set("n", lhs, fn, { buffer = buf, nowait = true, desc = "purr: " .. desc }) end
-  end
-  map(k.overview, function() dv().show_diff() end, "back to the diff")
-  map(k.toggle, function() M.enter(st) end, "jump to the item")
-  map(k.submit, function() require("purr.submit").open() end, "submit to GitHub")
-  map(k.refresh, function() require("purr").command({ "refresh" }) end, "refresh")
-  map(k.help, function() dv().help() end, "help")
-  map(k.close, function() dv().close() end, "close")
-  vim.api.nvim_create_autocmd("BufWinEnter", { buffer = buf, callback = function()
-    for o, v in pairs(win_opts) do vim.api.nvim_set_option_value(o, v, { scope = "local", win = 0 }) end
-  end })
-  return buf
-end
-
---- <CR> in the overview: jump to the comment, finding, flow step or file
---- under the cursor; on the DESCRIPTION fold, toggle it.
-function M.enter(st)
-  local c = st.overview.content
-  local l = vim.api.nvim_win_get_cursor(0)[1]
-  local id = (c.comments or {})[l]
-  if id then return require("purr.comments").jump_to(id) end
-  local j = (c.jumps or {})[l]
-  if j and j.index then return dv().goto_file(j.index) end
-  if j and j.section then
-    local se = st.model.sections[j.section]
-    if se then return dv().goto_line(se.start) end
-    local sec = st.session.sections[j.section]
-    return dv().goto_file(sec.parts[1].file)
-  end
-  if j then
-    local line = require("purr.model").find(st.model, j.file, j.side, j.line)
-    if not line then return end
-    dv().show_diff()
-    vim.cmd("silent! " .. line .. "foldopen")
-    return vim.api.nvim_win_set_cursor(0, { line, 0 })
-  end
-  if c.desc and l >= c.desc[1] and l <= c.desc[2] then vim.cmd("silent! normal! za") end
-end
-
 --- Fold DESCRIPTION (closed) when a guide exists, in window `w`.
 function M.fold_description(st, w)
   local d = st.session.guide and st.overview.content.desc
@@ -363,26 +309,6 @@ end
 function M.foldtext()
   return { { "DESCRIPTION", "PurrOverviewSection" },
     { ("  ▸ %d lines, <CR> to open"):format(vim.v.foldend - vim.v.foldstart), "PurrOverviewDim" } }
-end
-
---- Show the overview in the centre window and focus it.
-function M.show(st)
-  set_hl()
-  st.overview = st.overview or {}
-  if not (st.overview.buf and vim.api.nvim_buf_is_valid(st.overview.buf)) then st.overview.buf = new_buf(st) end
-  local w = dv().center_win(st)
-  vim.api.nvim_win_set_buf(w, st.overview.buf)
-  M.render(st)
-  vim.api.nvim_set_current_win(w)
-  vim.api.nvim_win_set_cursor(w, { 1, 0 })
-  M.fold_description(st, w)
-  require("purr.tree").follow(st)
-end
-
---- Is the overview in the centre window?
-function M.shown(st)
-  local w = dv().center_win(st)
-  return st.overview and w and vim.api.nvim_win_get_buf(w) == st.overview.buf or false
 end
 
 --- Windows `wins` were resized: rewrap the overviews whose text width changed.

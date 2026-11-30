@@ -7,28 +7,23 @@ local target = require("purr.target")
 local M = {}
 
 M.defaults = {
-  -- Keys in the diff that jump to the real file and run there.
-  code_keys = { "gd", "gD", "gI", "gr", "gy", "K" },
-  -- Diff buffer keys, by action.
-  keys = {
-    next_hunk = "]", prev_hunk = "[", next_file = "}", prev_file = "{", viewed = "r",
-    toggle = "<CR>", open_file = "gf", overview = "o", refresh = "R", help = "?", close = "q",
-    comment = "c", comment_file = "C", next_comment = "]n", prev_comment = "[n", copy = "y", submit = "S",
-    order = "O", layout = "s", collapse = "x", collapse_all = "X",
-    ask = "a", ask_strong = "A", chat = "<Tab>", cancel = "<C-c>",
-  },
+  -- How the diff is drawn: "inline" (added lines tinted, removed lines as
+  -- virtual lines) or "side_by_side" (the base version in a window on the
+  -- left). :Purr layout switches during a session.
+  layout = "inline",
   -- Keys on buffers of changed files while a session is active.
   file_keys = {
     next = "<leader>rn", prev = "<leader>rp", viewed = "<leader>rv", overlay = "<leader>rd",
-    comment = "<leader>rc", comment_file = "<leader>rC", ask = "<leader>ra", ask_strong = "<leader>rA",
-    overview = "<leader>ro", diff = "<leader>rD", panel = "<leader>r<Tab>",
+    layout = "<leader>rs", comment = "<leader>rc", comment_file = "<leader>rC", ask = "<leader>ra",
+    ask_strong = "<leader>rA", overview = "<leader>ro", panel = "<leader>r<Tab>",
     collapse = "<leader>rh", collapse_all = "<leader>rH",
     next_comment = "]n", prev_comment = "[n",
   },
-  -- Width of the file tree window (diff tab) and of the Purr panel (real files).
-  tree_width = 32,
+  -- Keys in the chat.
+  keys = { cancel = "<C-c>" },
+  -- Width of the Purr panel.
   panel_width = 70,
-  -- Chats: the cheap model, the stronger one (A, :Purr ask!), the CLI.
+  -- Chats: the cheap model, the stronger one (<leader>rA, :Purr ask!), the CLI.
   model = "sonnet",
   strong_model = "opus",
   claude = "claude",
@@ -38,7 +33,7 @@ M.config = vim.deepcopy(M.defaults)
 --- The open review: { top, target, files, warnings, args, review, model, from_disk } or nil.
 M.session = nil
 
-M.subcommands = { "next", "prev", "viewed", "overlay", "comment", "ask", "overview", "diff", "panel", "close",
+M.subcommands = { "next", "prev", "viewed", "overlay", "layout", "comment", "ask", "overview", "panel", "close",
   "refresh", "clean", "comments", "submit", "chat", "threads", "collapse" }
 
 function M.setup(opts)
@@ -77,11 +72,11 @@ function M.prepare(cwd, words)
     guide = g, guide_result = gres }
 end
 
---- Fill in what both views share: review, model (viewed marks), from_disk.
+--- Fill in the review, the viewed marks (model), from_disk and the chats.
 local function load(s)
   local t = s.target
   s.review = store.read_review(s.top, t.key) or { viewed = {}, comments = {}, dismissed = {} }
-  s.model = model.build(s.files, { viewed = s.review.viewed })
+  s.model = model.build(s.files, s.review.viewed)
   s.from_disk = not t.head or git.rev_parse(s.top, "HEAD") == (t.headOid or git.rev_parse(s.top, t.head))
   require("purr.ask").load(s)
 end
@@ -125,7 +120,7 @@ function M.report_guide(res)
   end
 end
 
---- :Purr refresh: re-diff, reload the review, redraw both views.
+--- :Purr refresh: re-diff, reload the review, redraw.
 function M.refresh()
   local s = M.session
   if not s then return M.open({}) end
@@ -133,28 +128,18 @@ function M.refresh()
   if not n then return notify(err, vim.log.levels.ERROR) end
   for k, v in pairs(n) do s[k] = v end
   load(s)
-  local dv = require("purr.diffview")
-  if dv.state then
-    local tab = vim.api.nvim_get_current_tabpage()
-    dv.open(s)
-    if vim.api.nvim_tabpage_is_valid(tab) then vim.api.nvim_set_current_tabpage(tab) end
-  end
-  require("purr.overlay").refresh()
+  local ov = require("purr.overlay")
+  ov.refresh()
+  ov.sync_split(ov.code_win())
   require("purr.panel").render()
 end
 
---- After review.json changed (in either view): redraw everything from `review`.
+--- After review.json changed: redraw everything from `review`.
 function M.review_changed(review)
   local s = M.session
   if not s then return end
   s.review = review
-  s.model = model.build(s.files, { viewed = review.viewed })
-  local dv = require("purr.diffview")
-  if dv.state and dv.state.session == s then
-    dv.state.review = review
-    dv.sync_viewed()
-    require("purr.comments").render(dv.state)
-  end
+  s.model = model.build(s.files, review.viewed)
   require("purr.overlay").refresh()
   require("purr.panel").render()
 end
@@ -172,12 +157,11 @@ function M.set_viewed(i)
   return mark
 end
 
---- :Purr close: end the session (overlays, file keys, panel, diff tab).
+--- :Purr close: end the session (overlays, file keys, side-by-side window, panel).
 function M.close()
   require("purr.ask").stop()
   require("purr.overlay").stop()
   require("purr.panel").close()
-  require("purr.diffview").close()
   M.session = nil
 end
 
@@ -215,7 +199,7 @@ function M.comments()
   vim.cmd("copen")
 end
 
-local needs_session = { next = true, prev = true, viewed = true, overlay = true, comment = true, diff = true,
+local needs_session = { next = true, prev = true, viewed = true, overlay = true, comment = true, layout = true,
   panel = true, overview = true, ask = true, chat = true, threads = true, collapse = true }
 
 --- :Purr dispatch on its words; `o` = the user command's opts (range, bang).
@@ -230,8 +214,6 @@ function M.command(words, o)
   end
   if needs_session[sub] and not M.session then return notify("no review open: :Purr [target]", vim.log.levels.WARN) end
   local ov = require("purr.overlay")
-  local dv = require("purr.diffview")
-  local in_tab = dv.state and vim.api.nvim_get_current_tabpage() == dv.state.tab
   if sub == "refresh" then
     return M.refresh()
   elseif sub == "close" then
@@ -248,20 +230,14 @@ function M.command(words, o)
     return ov.viewed()
   elseif sub == "overlay" then
     return ov.toggle()
-  elseif sub == "diff" then
-    return ov.diff()
+  elseif sub == "layout" then
+    return ov.set_layout(words[2])
   elseif sub == "panel" then
     return require("purr.panel").toggle(words[2])
   elseif sub == "overview" then
-    if in_tab then return require("purr.overview").show(dv.state) end
     return require("purr.panel").show("overview")
   elseif sub == "comment" then
     local ranged = (o.range or 0) > 0
-    if in_tab then
-      local cm = require("purr.comments")
-      if o.bang then return cm.comment_file() end
-      return ranged and cm.comment(o.line1, o.line2) or cm.comment()
-    end
     if o.bang then return ov.comment(nil, nil, true) end
     return ranged and ov.comment(o.line1, o.line2) or ov.comment()
   elseif sub == "ask" then
@@ -271,7 +247,6 @@ function M.command(words, o)
   elseif sub == "threads" then
     return require("purr.ask").list()
   elseif sub == "collapse" then
-    if in_tab then return require("purr.comments").collapse_here(o.bang) end
     return ov.collapse(o.bang)
   elseif vim.tbl_contains(M.subcommands, sub) then
     return notify(":Purr " .. sub .. " is not built yet", vim.log.levels.WARN)
@@ -279,11 +254,12 @@ function M.command(words, o)
   return M.open(words)
 end
 
---- Completion: subcommands, --base, local branches; panel views after `panel`.
+--- Completion: subcommands, --base, local branches; panel views after
+--- `panel`, layouts after `layout`.
 function M.complete(lead, line)
-  if line and line:match("Purr!?%s+panel%s+%S*$") then
-    return vim.tbl_filter(function(i) return i:find(lead, 1, true) == 1 end, { "files", "overview", "chat" })
-  end
+  local function starting(items) return vim.tbl_filter(function(i) return i:find(lead, 1, true) == 1 end, items) end
+  if line and line:match("Purr!?%s+panel%s+%S*$") then return starting({ "files", "overview", "chat" }) end
+  if line and line:match("Purr!?%s+layout%s+%S*$") then return starting(require("purr.overlay").layouts) end
   local items = vim.list_extend({ "--base" }, M.subcommands)
   local out = git.run({ "for-each-ref", "--format=%(refname:short)", "refs/heads" }, vim.fn.getcwd())
   for b in (out or ""):gmatch("[^\n]+") do table.insert(items, b) end

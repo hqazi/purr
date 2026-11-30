@@ -120,7 +120,8 @@ end)
 -- Headless on the demo repo ------------------------------------------------------------
 
 local purr = require("purr")
-local dv = require("purr.diffview")
+local ov = require("purr.overlay")
+local panel = require("purr.panel")
 local store = require("purr.store")
 local cm = require("purr.comments")
 
@@ -140,32 +141,37 @@ purr.notify = function(msg, level) table.insert(said, { msg, level }) end
 local key = "branch-feature-notebook-members"
 local gpath = store.dir(dir, key) .. "/guide.json"
 vim.fn.mkdir(store.dir(dir, key), "p")
+vim.o.columns, vim.o.lines = 200, 50
 
 local function open()
   said = {}
   local cwd = vim.fn.getcwd()
   vim.fn.chdir(dir)
   vim.cmd("Purr close")
+  vim.cmd("silent! only")
+  vim.cmd("enew")
   vim.cmd("Purr")
-  vim.cmd("Purr diff")
   vim.fn.chdir(cwd)
-  return dv.state
+  return purr.session
 end
 local function lines(b) return vim.api.nvim_buf_get_lines(b, 0, -1, false) end
-local function virt_text(st, l)
-  local ns = vim.api.nvim_get_namespaces()["purr.comments"]
+local function tree() return lines(panel.state.pst.tree.buf) end
+--- Open `path` in the code window at `line`.
+local function edit(s, path, line)
+  for i, f in ipairs(s.files) do
+    if f.path == path then ov.open_file(i, line, true) end
+  end
+  assert.equal(path, vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":."):gsub("^" .. vim.pesc(dir) .. "/", ""))
+end
+--- The overlay's virtual line texts on 1-based line `l` of the current buffer.
+local function virt_text(l)
   local out = {}
-  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(st.buf, ns, { l - 1, 0 }, { l - 1, -1 }, { details = true })) do
+  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, ov.ns, { l - 1, 0 }, { l - 1, -1 }, { details = true })) do
     for _, vl in ipairs(m[4].virt_lines or {}) do
       table.insert(out, table.concat(vim.tbl_map(function(c) return c[1] end, vl)))
     end
   end
   return out
-end
-local function file_entry(st, path)
-  for _, e in ipairs(st.model.files) do
-    if e.file.path == path then return e end
-  end
 end
 
 local function purr_cli(...)
@@ -190,54 +196,45 @@ describe("purr validate", function()
   end)
 end)
 
-describe("the demo guide in the diff tab", function()
+describe("the demo guide in real files", function()
   -- files[] order; guide sections are in sections_spec.lua
   local nosec = vim.deepcopy(demo)
   nosec.sections = nil
   vim.fn.writefile({ vim.json.encode(nosec) }, gpath)
-  local st = open()
+  local s = open()
 
-  it("orders the tree by the guide, grouped", function()
+  it("orders the panel's tree by the guide, grouped", function()
     assert.equal({ "Overview", "To read", "  M notebooks.py 2 app/handlers", "  A authz.py app",
       "  M notebooks.py 1 app/repo", "  A 0007_notebook_members.sql 1 migrations", "  A test_notebooks_authz.py tests",
       "Skim or trust", "  D legacy_acl.py app · skim", "  R notebooks.md 1 docs · skim",
-      "  M api_types.py app/generated · trust", "", "0/8 viewed" }, lines(st.tree.buf))
-    assert.equal("app/handlers/notebooks.py", st.model.files[1].file.path)
+      "  M api_types.py app/generated · trust", "", "0/8 viewed" }, tree())
+    assert.equal("app/handlers/notebooks.py", s.files[1].path)
   end)
 
-  it("folds a trust file and shows a summary under a header", function()
-    local e = file_entry(st, "app/generated/api_types.py")
-    assert.truthy(vim.fn.foldclosed(e.start) ~= -1)
-    local h = file_entry(st, "app/authz.py")
-    assert.equal(-1, vim.fn.foldclosed(h.start))
-    assert.equal({ "  ▏ New read policy: team admins, or members of the notebook." }, virt_text(st, h.start))
-    local n = file_entry(st, "app/handlers/notebooks.py")
-    assert.contains(virt_text(st, n.start), "  ▏ ? Does every read path still filter by can_read?")
+  it("shows a file's summary and check above its first line", function()
+    local function joined() return table.concat(vim.tbl_map(function(l) return (l:gsub("^  ▏ ", "")) end, virt_text(1)), " ") end
+    edit(s, "app/authz.py", 1)
+    assert.equal("New read policy: team admins, or members of the notebook.", joined())
+    edit(s, "app/handlers/notebooks.py", 1)
+    assert.matches("%? Does every read path", joined())
   end)
 
   it("shows a finding inline under its last line", function()
-    local l = require("purr.model").find(st.model, "app/handlers/notebooks.py", "head", 29)
-    local v = virt_text(st, l)
+    local v = virt_text(29)
     assert.matches("^ ┏━ AI F1 · required ━", v[1])
-    assert.matches("search_notebooks returns every notebook of the team", v[2])
+    assert.matches("search_notebooks returns every", v[2])
     assert.contains(v, " " .. ("┗" .. ("━"):rep(#vim.fn.split(v[1], "\\zs") - 3) .. "┛"))
   end)
 
   it("]n stops on findings", function()
-    vim.api.nvim_set_current_win(dv.center_win(st))
-    vim.api.nvim_win_set_cursor(0, { 1, 0 })
-    cm.step(1)
-    local f = st.session.guide.findings[4] -- F4, handlers line 12
-    assert.equal(cm.finding_anchor(st, f), vim.api.nvim_win_get_cursor(0)[1])
+    vim.api.nvim_win_set_cursor(0, { 4, 0 })
+    ov.step_comment(1)
+    assert.equal(12, vim.api.nvim_win_get_cursor(0)[1]) -- F4, handlers line 12
   end)
 
   it("promotes a finding to a comment, and it persists", function()
-    local f1 = st.session.guide.findings[1]
-    vim.api.nvim_set_current_win(dv.center_win(st))
-    local l = cm.finding_anchor(st, f1)
-    vim.api.nvim_win_set_cursor(0, { l, 0 })
-    local fw = cm.show()
-    assert.truthy(fw)
+    vim.api.nvim_win_set_cursor(0, { 29, 0 })
+    assert.truthy(ov.enter())
     vim.api.nvim_feedkeys("p", "mx", false)
     assert.truthy(cm.writing)
     assert.equal("search_notebooks returns every notebook of the team",
@@ -247,51 +244,45 @@ describe("the demo guide in the diff tab", function()
     assert.equal({ "c1", "F1", "issue", "app/handlers/notebooks.py", 27, 29 }, { review.comments[1].id,
       review.comments[1].finding, review.comments[1].type, review.comments[1].file, review.comments[1].line,
       review.comments[1].endLine })
-    local v = virt_text(st, l)
-    assert.matches("^ ✗ AI F1 · required · → c1", v[1])
-    assert.matches("you · issue", v[2])
+    local v = table.concat(virt_text(29), "\n")
+    assert.matches("\n ✗ AI F1 · required · → c1", v)
+    assert.matches("you · issue", v)
   end)
 
   it("dismisses a finding with x in the float, and it persists", function()
-    local f2 = st.session.guide.findings[2]
-    vim.api.nvim_set_current_win(dv.center_win(st))
-    local l = cm.finding_anchor(st, f2)
-    vim.cmd("silent! " .. l .. "foldopen")
-    vim.api.nvim_win_set_cursor(0, { l, 0 })
-    assert.truthy(cm.show())
+    edit(s, "migrations/0007_notebook_members.sql", 13) -- F2 is on lines 10-13
+    assert.truthy(ov.enter())
     vim.api.nvim_feedkeys("x", "mx", false)
     assert.truthy(store.read_review(dir, key).dismissed.F2)
-    assert.matches("^ ✗ AI F2 · required · dismissed", virt_text(st, l)[1])
+    assert.matches("^ ✗ AI F2 · required · dismissed", virt_text(13)[1])
   end)
 
   it("keeps promote and dismiss across a reopen; counts open findings", function()
-    dv.close()
-    st = open()
-    local l = cm.finding_anchor(st, st.session.guide.findings[2])
-    assert.matches("dismissed", virt_text(st, l)[1])
+    s = open()
+    edit(s, "migrations/0007_notebook_members.sql", 13)
+    assert.matches("dismissed", virt_text(13)[1])
     -- F2 dismissed: migrations has no count left; F1 promoted: handlers counts the comment
-    assert.contains(lines(st.tree.buf), "  A 0007_notebook_members.sql migrations")
-    assert.contains(lines(st.tree.buf), "  M notebooks.py 2 app/handlers")
+    assert.contains(tree(), "  A 0007_notebook_members.sql migrations")
+    assert.contains(tree(), "  M notebooks.py 2 app/handlers")
   end)
 
-  it("shows the AI sections in the overview", function()
-    require("purr.overview").show(st)
-    local o = lines(st.overview.buf)
+  it("shows the AI sections in the overview; <CR> on a finding opens its line", function()
+    vim.cmd("Purr panel overview")
+    local w = panel.win()
+    local o = lines(vim.api.nvim_win_get_buf(w))
     for _, want in ipairs({ "AI OVERVIEW  by claude-sonnet / demo fixture", "DECISIONS FOR YOU", "FINDINGS (5)", "FLOW  GET /notebooks/{id} · one read, authorised by membership",
       "TO READ", "SKIM OR TRUST", "COMMITS (1)" }) do
       assert.contains(o, want)
     end
     assert.contains(o, "  required  F2  Shared notebooks lose their readers, and the data is dropped  0007_notebook_members.sql:10  (dismissed)")
     assert.contains(o, "  [ ] app/generated/api_types.py  trust")
-    -- <CR> on a finding jumps the diff to it
-    for l, s in ipairs(o) do
-      if s:find("^  optional  F4") then vim.api.nvim_win_set_cursor(0, { l, 0 }) end
+    vim.api.nvim_set_current_win(w)
+    for l, x in ipairs(o) do
+      if x:find("^  optional  F4") then vim.api.nvim_win_set_cursor(w, { l, 0 }) end
     end
-    require("purr.overview").enter(st)
-    assert.equal(st.buf, vim.api.nvim_get_current_buf())
-    assert.equal(cm.finding_anchor(st, st.session.guide.findings[4]), vim.api.nvim_win_get_cursor(0)[1])
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<CR>", true, false, true), "mx", false)
+    assert.equal({ "app/handlers/notebooks.py", 12 }, { s.files[ov.current()].path, vim.api.nvim_win_get_cursor(0)[1] })
   end)
-  dv.close()
 end)
 
 describe("a guide that does not apply", function()
@@ -299,21 +290,20 @@ describe("a guide that does not apply", function()
     local g = vim.deepcopy(demo)
     g.files[1].tier = "maybe"
     vim.fn.writefile({ vim.json.encode(g) }, gpath)
-    local st = open()
-    assert.falsy(st.session.guide)
-    assert.equal("▾ app/", lines(st.tree.buf)[2])
+    local s = open()
+    assert.falsy(s.guide)
+    assert.equal("▾ app/", tree()[2])
     assert.matches('^guide.json is invalid, opening without it: files%[0%]%.tier: must be one of', said[1][1])
     assert.equal(vim.log.levels.ERROR, said[1][2])
-    dv.close()
   end)
   it("rejects a guide for another target", function()
     local g = vim.deepcopy(demo)
     g.target = { kind = "pr", number = 7 }
     vim.fn.writefile({ vim.json.encode(g) }, gpath)
-    local st = open()
-    assert.falsy(st.session.guide)
+    local s = open()
+    assert.falsy(s.guide)
     assert.matches("target: written for PR #7, but the open target is branch feature/notebook%-members", said[1][1])
-    dv.close()
+    vim.cmd("Purr close")
   end)
 end)
 

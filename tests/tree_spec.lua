@@ -1,6 +1,7 @@
--- The file tree and the overview, headless on the demo repo.
+-- The file tree and the overview in the Purr panel, headless on the demo repo.
 local purr = require("purr")
-local dv = require("purr.diffview")
+local panel = require("purr.panel")
+local ov = require("purr.overlay")
 local tree = require("purr.tree")
 local overview = require("purr.overview")
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
@@ -23,20 +24,16 @@ local function open(args)
   local cwd = vim.fn.getcwd()
   vim.fn.chdir(dir)
   vim.cmd("Purr close")
+  vim.cmd("silent! only")
+  vim.cmd("enew")
   vim.cmd("Purr " .. (args or ""))
-  vim.cmd("Purr diff")
   vim.fn.chdir(cwd)
-  return dv.state
+  return panel.state.pst
 end
--- headless feedkeys does not fire CursorMoved: fire it as the UI loop would
-local function keys(k)
-  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(k, true, false, true), "mx", false)
-  vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
-end
+local function keys(k) vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(k, true, false, true), "mx", false) end
 local function buf_lines(b) return vim.api.nvim_buf_get_lines(b, 0, -1, false) end
-local function tree_cur() return vim.api.nvim_win_get_cursor(tree.win(dv.state))[1] end
-local function tree_line(text)
-  for l, s in ipairs(buf_lines(dv.state.tree.buf)) do
+local function tree_line(pst, text)
+  for l, s in ipairs(buf_lines(pst.tree.buf)) do
     if s == text then return l end
   end
 end
@@ -70,91 +67,60 @@ describe("changes target", function()
   vim.fn.writefile({ "notes" }, dir .. "/NOTES.txt")
   vim.fn.writefile({ "# edited" }, dir .. "/README.md")
   git("rm", "-q", "tests/test_notebooks_authz.py")
-  local st = open()
+  local pst = open()
 
-  it("opens the diff first, with the tree on the left", function()
-    assert.equal(st.buf, vim.api.nvim_get_current_buf())
+  it("the panel's files view lists the tree, the current file marked", function()
     assert.equal({ "Overview", "  ? NOTES.txt", "  M README.md", "▾ tests/", "    D test_notebooks_authz.py", "",
-      "0/3 viewed" }, buf_lines(st.tree.buf))
-    assert.equal("purr-tree", vim.bo[st.tree.buf].filetype)
-    assert.equal(purr.config.tree_width, vim.api.nvim_win_get_width(tree.win(st)))
-    assert.equal(2, tree_cur())
+      "0/3 viewed" }, buf_lines(pst.tree.buf))
+    assert.equal("purr-files", vim.bo[pst.tree.buf].filetype)
+    assert.equal(dir .. "/NOTES.txt", vim.api.nvim_buf_get_name(0))
   end)
 
-  it("moving in the diff moves the tree cursor", function()
-    keys("}")
-    assert.equal(3, tree_cur())
-    keys("}")
-    assert.equal(5, tree_cur())
-  end)
-
-  it("<CR> on a file moves the diff, on a directory collapses it", function()
-    vim.api.nvim_set_current_win(tree.win(st))
-    vim.api.nvim_win_set_cursor(0, { 3, 0 })
-    keys("<CR>")
-    assert.equal(st.buf, vim.api.nvim_get_current_buf())
-    assert.equal(st.model.files[2].start, vim.api.nvim_win_get_cursor(0)[1])
-    vim.api.nvim_set_current_win(tree.win(st))
+  it("<CR> on a directory collapses it", function()
+    vim.api.nvim_set_current_win(panel.win())
     vim.api.nvim_win_set_cursor(0, { 4, 0 })
     keys("<CR>")
-    assert.equal({ "▸ tests/ (1)", 4 }, { buf_lines(st.tree.buf)[4], tree_cur() })
-    vim.api.nvim_set_current_win(dv.center_win(st))
-    keys("G")
-    assert.equal(4, tree_cur())
+    assert.equal("▸ tests/ (1)", buf_lines(pst.tree.buf)[4])
+    keys("<CR>")
+    assert.equal("▾ tests/", buf_lines(pst.tree.buf)[4])
   end)
 
-  it("r updates the tree mark and the footer", function()
-    vim.api.nvim_win_set_cursor(0, { st.model.files[2].start, 0 })
-    keys("r")
-    assert.equal({ "✓ M README.md", "1/3 viewed" }, { buf_lines(st.tree.buf)[3], buf_lines(st.tree.buf)[6] })
+  it(":Purr viewed updates the tree mark and the footer", function()
+    vim.api.nvim_set_current_win(ov.code_win())
+    vim.cmd("Purr next")
+    vim.cmd("Purr viewed")
+    assert.equal({ "✓ M README.md", "1/3 viewed" }, { buf_lines(pst.tree.buf)[3], buf_lines(pst.tree.buf)[7] })
   end)
 
-  it("o shows the overview and back, keeping the diff's folds", function()
-    local h = st.model.files[2].start
-    assert.equal(h, vim.fn.foldclosed(h))
-    keys("o")
-    local ob = st.overview.buf
-    assert.equal({ ob, 1 }, { vim.api.nvim_get_current_buf(), tree_cur() })
+  it("the overview: target, commits, comments, viewed count", function()
+    vim.cmd("Purr panel overview")
+    local ob = pst.overview.buf
     local ls = buf_lines(ob)
     assert.equal("uncommitted changes in " .. vim.fn.fnamemodify(dir, ":~"), ls[1])
     assert.matches("^%x+%.%.working tree$", ls[2])
     assert.contains(ls, "YOUR COMMENTS (0 open)")
     assert.equal("1/3 viewed", right_text(ob))
-    keys("o")
-    assert.equal({ st.buf, h }, { vim.api.nvim_get_current_buf(), vim.fn.foldclosed(h) })
-    vim.api.nvim_set_current_win(tree.win(st))
-    vim.api.nvim_win_set_cursor(0, { 1, 0 })
-    keys("<CR>")
-    assert.equal(ob, vim.api.nvim_get_current_buf())
   end)
-
-  it("R keeps the overview shown", function()
-    keys("R")
-    assert.equal({ st.overview.buf, st.overview.buf }, { vim.api.nvim_get_current_buf(),
-      vim.api.nvim_win_get_buf(dv.center_win(st)) })
-    keys("q")
-    assert.equal(nil, dv.state)
-  end)
+  vim.cmd("Purr close")
   git("reset", "-q", "--hard")
   vim.fn.delete(dir .. "/NOTES.txt")
 end)
 
 describe("branch target", function()
-  local st = open()
+  local pst = open()
   it("the overview lists the commit subjects", function()
-    assert.equal(st.buf, vim.api.nvim_get_current_buf())
-    keys("o")
-    local ls = buf_lines(st.overview.buf)
+    vim.cmd("Purr panel overview")
+    local ls = buf_lines(pst.overview.buf)
     assert.equal("branch feature/notebook-members vs main", ls[1])
     assert.equal(("%s..working tree"):format(git("rev-parse", "--short=7", "main")), ls[2])
     assert.equal({ "", "COMMITS (1)", ("  %s Authorise notebook reads by membership"):format(git("rev-parse", "--short", "HEAD")),
       "", "YOUR COMMENTS (0 open)", "  none yet" }, vim.list_slice(ls, 3))
-    assert.equal("0/8 viewed", right_text(st.overview.buf))
+    assert.equal("0/8 viewed", right_text(pst.overview.buf))
   end)
   it("the tree squashes nothing it should not", function()
-    assert.contains(buf_lines(st.tree.buf), "  ▾ generated/")
+    assert.contains(buf_lines(pst.tree.buf), "  ▾ generated/")
   end)
-  dv.close()
+  vim.cmd("Purr close")
 end)
 
 describe("PR target with a stub gh", function()
@@ -169,37 +135,36 @@ describe("PR target with a stub gh", function()
     url = "https://github.com/demo/notebooks/pull/12", author = { login = "demo" }, baseRefName = "main",
     headRefName = feature, headRefOid = git("rev-parse", "HEAD"), state = "OPEN" }) }, bin .. "/pr.json")
   git("remote", "add", "origin", dir)
-  local st = open("12")
-  vim.cmd("Purr overview")
+  local pst = open("12")
 
-  it("opens on the overview with the description", function()
-    assert.equal({ st.overview.buf, 1 }, { vim.api.nvim_get_current_buf(), tree_cur() })
+  it("opens the panel on the overview with the description", function()
+    assert.equal("overview", panel.state.view)
     assert.equal({ "PR #12 · Authorise reads by membership", "https://github.com/demo/notebooks/pull/12", "",
       "DESCRIPTION", "  Adds **members**.", "", "  - reads check `notebook_members`", "  - drops the legacy ACL", "",
-      "YOUR COMMENTS (0 open)", "  none yet" }, buf_lines(st.overview.buf))
-    assert.equal("open · demo · 0/8 viewed", right_text(st.overview.buf))
+      "YOUR COMMENTS (0 open)", "  none yet" }, buf_lines(pst.overview.buf))
+    assert.equal("open · demo · 0/8 viewed", right_text(pst.overview.buf))
   end)
 
   it("highlights the description as markdown", function()
     local groups = {}
     local ns = vim.api.nvim_get_namespaces()["purr.overview"]
-    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(st.overview.buf, ns, { 4, 0 }, { 7, -1 }, { details = true })) do
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(pst.overview.buf, ns, { 4, 0 }, { 7, -1 }, { details = true })) do
       groups[m[4].hl_group or ""] = { m[2], m[3] }
     end
     assert.equal({ 4, 7 }, groups["@markup.strong.markdown_inline"])
     assert.equal({ 6, 16 }, groups["@markup.raw.markdown_inline"])
   end)
 
-  it("<CR> on a tree file shows the diff, its fold state intact", function()
-    local g = tree_line("  ▾ generated/") + 1
-    vim.api.nvim_set_current_win(tree.win(st))
+  it("<CR> on a tree file opens it in the code window", function()
+    vim.cmd("Purr panel files")
+    local g = tree_line(pst, "  ▾ generated/") + 1
+    vim.api.nvim_set_current_win(panel.win())
     vim.api.nvim_win_set_cursor(0, { g, 0 })
     keys("<CR>")
-    local e = st.model.files[st.tree.layout.rows[g].file]
-    assert.equal({ st.buf, e.start, e.start }, { vim.api.nvim_get_current_buf(), vim.api.nvim_win_get_cursor(0)[1],
-      vim.fn.foldclosed(e.start) })
+    local f = purr.session.files[pst.tree.layout.rows[g].file]
+    assert.equal(dir .. "/" .. f.path, vim.api.nvim_buf_get_name(0))
   end)
-  dv.close()
+  vim.cmd("Purr close")
   vim.env.PATH = path
   vim.fn.delete(bin, "rf")
 end)

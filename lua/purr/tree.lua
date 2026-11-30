@@ -1,5 +1,5 @@
 -- The file tree: Overview, then the changed files as a directory tree with status, viewed mark and counts; a viewed footer.
--- `build` is pure; the rest draws it in the left window of the review tab.
+-- `build` is pure; `render` draws it into the Purr panel's files view.
 local model = require("purr.model")
 
 local M = {}
@@ -50,15 +50,15 @@ local function count_files(node)
   return n
 end
 
---- Lay out the tree. `entries` = model.files ({ file, viewed }); opts:
+--- Lay out the tree. `entries` = model.build(…).files ({ file, viewed }); opts:
 ---   collapsed = { [dir] = true }, counts = { [path] = n } (comments + findings),
 ---   guide = a valid guide: the files flat in `entries` order (guide.order)
 ---   under "To read" and "Skim or trust" instead of the directory tree;
----   sections = model.sections (guide order): the sections, numbered, with
----   their files beneath (rows carry `section` and `line`, the diff line).
+---   sections = panel.sections (guide order): { sec, viewed }, the sections
+---   numbered, with their files beneath (rows carry `section`).
 --- Returns { lines, rows, hls, file_line, viewed, total }:
 ---   rows[l] = { kind = "overview"|"group"|"section"|"dir"|"file"|"blank"|"footer",
----               file = i?, dir = path?, section = k?, line = diff line? }
+---               file = i?, dir = path?, section = k? }
 ---   hls = { { line, start_col, end_col, group } } (0-based, bytes)
 ---   file_line[i] = the line showing file i, or its collapsed directory;
 ---   section_line[k], part_line["k:i"] in guide order.
@@ -121,8 +121,8 @@ function M.build(entries, opts)
             text = text .. " · " .. sec.tier
             table.insert(spans, { #text - #sec.tier, #text, "PurrTreeDim" })
           end
-          t.section_line[k] = add(text, { kind = "section", section = k, line = se.start }, spans)
-          for pi, p in ipairs(sec.parts) do
+          t.section_line[k] = add(text, { kind = "section", section = k }, spans)
+          for _, p in ipairs(sec.parts) do
             local e = entries[p.file]
             local letter = model.letter(e.file)
             local dir, name = e.file.path:match("^(.*)/([^/]+)$")
@@ -137,7 +137,7 @@ function M.build(entries, opts)
               row = row .. " " .. dir
               table.insert(sp, { #row - #dir, #row, "PurrTreeDim" })
             end
-            local l = add(row, { kind = "file", file = p.file, section = k, line = se.heads[pi] }, sp)
+            local l = add(row, { kind = "file", file = p.file, section = k }, sp)
             t.part_line[k .. ":" .. p.file] = l
             t.file_line[p.file] = t.file_line[p.file] or l
           end
@@ -189,7 +189,7 @@ function M.build(entries, opts)
   return footer()
 end
 
--- Window -------------------------------------------------------------------------------
+-- Panel ----------------------------------------------------------------------------------
 
 local function set_hl()
   local function set(name, link) vim.api.nvim_set_hl(0, name, { link = link, default = true }) end
@@ -208,34 +208,13 @@ local function set_hl()
   set("PurrTreeSection", "Title")
 end
 
-local win_opts = {
-  number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", wrap = false,
-  list = false, spell = false, cursorline = true, winfixwidth = true, statuscolumn = " ",
-  fillchars = "eob: ", statusline = " files",
-  foldenable = false,
-}
-
-local function set_win_opts(win)
-  for k, v in pairs(win_opts) do vim.api.nvim_set_option_value(k, v, { scope = "local", win = win }) end
-end
-
-local function dv() return require("purr.diffview") end
-
---- The tree window of the review tab, or nil.
-function M.win(st)
-  local tr = st.tree
-  if not (tr and vim.api.nvim_buf_is_valid(tr.buf)) then return nil end
-  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(st.tab)) do
-    if vim.api.nvim_win_get_buf(w) == tr.buf then return w end
-  end
-end
-
---- Redraw the tree from the diff model (keeps the cursor line).
+--- Redraw the tree into `st.tree.buf` (the panel's state; keeps the cursor line).
 function M.render(st)
   local tr = st.tree
   if not (tr and tr.buf and vim.api.nvim_buf_is_valid(tr.buf)) then return end
+  set_hl()
   local t = M.build(st.model.files, { collapsed = tr.collapsed, counts = tr.counts, guide = st.session.guide,
-    sections = tr.sections or st.model.sections })
+    sections = tr.sections })
   tr.layout = t
   vim.bo[tr.buf].modifiable = true
   vim.api.nvim_buf_set_lines(tr.buf, 0, -1, false, t.lines)
@@ -244,78 +223,6 @@ function M.render(st)
   for _, h in ipairs(t.hls) do
     vim.api.nvim_buf_set_extmark(tr.buf, ns, h[1], h[2], { end_col = h[3], hl_group = h[4] })
   end
-end
-
---- <CR>: Overview → the overview; a directory → collapse or expand; a file or
---- section → the diff at its header.
-function M.select()
-  local st = dv().state
-  local t = st and st.tree and st.tree.layout
-  if not t then return end
-  local tree_win = vim.api.nvim_get_current_win()
-  local l = vim.api.nvim_win_get_cursor(tree_win)[1]
-  local r = t.rows[l]
-  if not r then return end
-  if r.kind == "overview" then
-    require("purr.overview").show(st)
-  elseif r.kind == "dir" then
-    st.tree.collapsed[r.dir] = not st.tree.collapsed[r.dir] or nil
-    M.render(st)
-    pcall(vim.api.nvim_win_set_cursor, tree_win, { l, 0 })
-  elseif r.line then
-    dv().goto_line(r.line)
-  elseif r.kind == "file" then
-    dv().goto_file(r.file)
-  end
-end
-
---- Put the tree cursor on the file shown at the diff cursor (or on Overview).
-function M.follow(st)
-  local w = st and M.win(st)
-  local t = st and st.tree and st.tree.layout
-  if not (w and t) then return end
-  local l = 1
-  local center = dv().center_win(st)
-  if center and vim.api.nvim_win_get_buf(center) == st.buf then
-    local r = st.model.rows[vim.api.nvim_win_get_cursor(center)[1]]
-    if r and r.section and t.section_line then
-      l = (r.kind ~= "section" and t.part_line[r.section .. ":" .. tostring(r.file)]) or t.section_line[r.section] or l
-    else
-      l = r and t.file_line[r.file] or l
-    end
-  end
-  if vim.api.nvim_win_get_cursor(w)[1] ~= l then pcall(vim.api.nvim_win_set_cursor, w, { l, 0 }) end
-end
-
-local function new_buf(st)
-  local buf = vim.api.nvim_create_buf(false, true)
-  pcall(vim.api.nvim_buf_set_name, buf, "purr: " .. st.session.target.key .. " files")
-  vim.bo[buf].bufhidden, vim.bo[buf].modifiable, vim.bo[buf].filetype = "hide", false, "purr-tree"
-  local k = require("purr").config.keys
-  local function map(lhs, fn, desc)
-    if lhs and lhs ~= "" then vim.keymap.set("n", lhs, fn, { buffer = buf, nowait = true, desc = "purr: " .. desc }) end
-  end
-  map(k.toggle, M.select, "open the file, the overview, or fold a directory")
-  map(k.overview, function() require("purr.overview").show(st) end, "overview")
-  map(k.refresh, function() require("purr").command({ "refresh" }) end, "refresh")
-  map(k.help, function() dv().help() end, "help")
-  map(k.close, function() dv().close() end, "close")
-  vim.api.nvim_create_autocmd("BufWinEnter", { buffer = buf, callback = function() set_win_opts(0) end })
-  return buf
-end
-
---- Make sure the review tab has the tree window left of `center`, and draw it.
-function M.open(st, center)
-  set_hl()
-  st.tree = st.tree or { collapsed = {}, counts = {} }
-  if not (st.tree.buf and vim.api.nvim_buf_is_valid(st.tree.buf)) then st.tree.buf = new_buf(st) end
-  if not M.win(st) then
-    local w = vim.api.nvim_open_win(st.tree.buf, false, { split = "left", win = center,
-      width = require("purr").config.tree_width })
-    set_win_opts(w)
-  end
-  M.render(st)
-  M.follow(st)
 end
 
 vim.api.nvim_create_autocmd("ColorScheme", {

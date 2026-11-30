@@ -71,7 +71,6 @@ local comments = {
 
 describe("PR submit with a stub gh", function()
   local s = assert(purr.open({ "#12" }, dir))
-  vim.cmd("Purr diff")
   store.write_review(dir, "pr-12", { viewed = {}, dismissed = {}, comments = vim.deepcopy(comments) })
 
   it("the payload: line, range, base side, rename, file-level and outside-hunk", function()
@@ -91,8 +90,8 @@ describe("PR submit with a stub gh", function()
     assert.equal({ nil, "request-changes needs a review body" }, { sub.payload(s.target, {}, files, "", "REQUEST_CHANGES") })
   end)
 
-  it("S opens the submit buffer; the head moved on GitHub → nothing posted", function()
-    vim.api.nvim_feedkeys("S", "mx", false)
+  it(":Purr submit opens the submit buffer; the head moved on GitHub → nothing posted", function()
+    vim.cmd("Purr submit")
     local b = assert(sub.buf, "submit buffer")
     local lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
     assert.equal("Verdict: comment", lines[2])
@@ -134,13 +133,11 @@ describe("PR submit with a stub gh", function()
   end)
 
   it("is off for branch and changes targets", function()
-    require("purr.diffview").close()
     assert(purr.open({ feature }, dir))
-    vim.cmd("Purr diff")
     said = {}
     vim.cmd("Purr submit")
     assert.matches("branch review, not a PR", said[1])
     assert.equal(nil, sub.buf)
-    require("purr.diffview").close()
+    vim.cmd("Purr close")
   end)
 end)

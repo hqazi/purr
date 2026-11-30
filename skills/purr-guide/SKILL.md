@@ -104,7 +104,7 @@ section rather than leaving them out.
 
 ### Files
 Optional per-file notes, in reading order: `{ path, tier, summary, check }`.
-`summary` (one or two lines) shows under the file's header. Use them for
+`summary` (one or two lines) shows above the file's first line. Use them for
 files whose role is not obvious from the sections; skip the obvious ones.
 
 ### Findings

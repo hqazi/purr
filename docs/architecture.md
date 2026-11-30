@@ -13,8 +13,9 @@ changing anything non-trivial. For the file formats, see
   reads or writes files under `.purr/` and may run `purr`.
 - **Files are the contract.** purr owns `review.json` and `comments.md`; a
   guide producer owns `guide.json`. Neither writes the other's files.
-- **The real files come first.** You review in the buffers you already use,
-  with your LSP, explorer and pickers. The diff tab is secondary.
+- **The real files are the only view.** You review in the buffers you
+  already use, with your LSP, explorer and pickers: the diff is drawn over
+  them inline, or side by side with the base version.
 - **No dependencies, no credentials.** Pure Lua on the Neovim API, bash for
   `bin/purr`. GitHub goes through `gh` and chats through `claude`, each with
   the user's own login.
@@ -35,6 +36,12 @@ hard to find. The current design turns that around: the user reviews on
 their own in the checkout they have open, and AI is an optional guide that
 any tool can write.
 
+A diff tab (one generated buffer with every file, a file tree, unified or
+side-by-side layout, treesitter colours) survived from `prr` next to the
+real files for a while. Two views meant two renderers and a second code
+path through comments, the tree, the overview and chats; it was removed and
+its side-by-side layout moved into the real files.
+
 ## Module map
 
 ```
@@ -45,13 +52,11 @@ lua/purr/target.lua      parse targets (pure), resolve base/head, gh pr view
 lua/purr/git.lua         diff parsing (pure) + git calls
 lua/purr/store.lua       .purr paths, exclude entry, target/review/threads I/O
 lua/purr/guide.lua       guide decode + validate (pure), review order, sections, steps
-lua/purr/model.lua       diff buffer model: lines ↔ file positions (pure), side-by-side split
-lua/purr/overlay.lua     real-file mode: overlay, file keys, next/prev/viewed
+lua/purr/model.lua       viewed marks: file and section hashes, roll-up (pure)
+lua/purr/overlay.lua     the review view: overlay, side by side, file keys, next/prev/viewed, highlights
 lua/purr/panel.lua       the Purr panel: files / overview / chat views
-lua/purr/diffview.lua    the diff tab: render, keys, folds, statuscolumn, code-key replay
-lua/purr/syntax.lua      treesitter captures and word diff onto diff lines
-lua/purr/tree.lua        file / section tree (build is pure)
-lua/purr/overview.lua    the overview buffer
+lua/purr/tree.lua        file / section tree for the panel (build is pure)
+lua/purr/overview.lua    the overview buffer in the panel
 lua/purr/comments.lua    comment model (pure), boxes, floats, comments.md
 lua/purr/ask.lua         chats: prompt, claude args, stream parser (pure), UI
 lua/purr/submit.lua      GitHub review: payload (pure), submit buffer, gh api
@@ -73,7 +78,7 @@ where you can.
    included), writes `target.json`, then loads and validates the guide.
    `guide.order` puts `files` into review order, and `guide.sections` maps
    guide sections onto diff hunks. It has no UI; tests call it directly.
-2. `load` (in `init.lua`) adds what both views share: `review` (from `review.json`),
+2. `load` (in `init.lua`) adds `review` (from `review.json`),
    the viewed model, `from_disk` (whether head-side lines are the files on
    disk, i.e. the working tree or the checked-out commit) and the chat
    threads. The result is `require("purr").session`.
@@ -82,7 +87,7 @@ where you can.
    `panel` opens on the right.
 4. Any change (a comment, a viewed mark, a dismissed finding) goes through
    `review.json`: re-read it, change it, write it, then
-   `init.review_changed(review)` redraws both views. Re-reading first keeps
+   `init.review_changed(review)` redraws the overlay and the panel. Re-reading first keeps
    a `purr resolve` that ran in between.
 
 **Viewed marks** store a hash of the file's diff (or, for a section, of its
@@ -90,56 +95,58 @@ hunks), so a file that changes after it was viewed shows as unviewed again.
 Marking a section viewed rolls up: a file is viewed when every section
 covering it is (`model.mark_section`).
 
-**Review order** is one function the two views share. `guide.order`
-produces the file order and `guide.steps(sections)` the section-hunk order;
-`overlay.step` walks whichever applies.
-
-## The diff tab
-
-- `model.build(files, opts)` turns parsed files into buffer lines plus
-  `rows[l] = { kind, file, hunk, old, new, side, section }`. Use
-  `model.find` to go from a file position to a buffer line and
-  `model.position` to go back. Buffer lines keep the `+`/`-`/` ` prefix, so
-  columns are offset by one. In guide order, files show once per section
-  (`files[i].spans`), and `find` returns the first occurrence.
-- **Side-by-side:** `model.split(m)` turns the unified model into two
-  aligned models of equal length, with `fill` rows on the shorter side.
-  `diffview.view(st, side)` is a proxy of the state for one side, so the
-  keys and comments work on either window.
-- **Tints** are `hl_group` ranges with `hl_eol` at priority 110, not
-  `line_hl_group`, because a line highlight paints over any range
-  background whatever its priority, which would hide the word diff. Anything
-  that wants a background on diff lines must use a range above 110.
-  Syntax captures sit at 100 and word diff at 4200.
-- **Code keys** (`gd`, `K`, …) open the real file at the same position in
-  the same window and replay the key there, so the user's LSP and pickers
-  run on real code. `<C-o>` comes back.
-- **Window options** are set with `scope = "local"` plus a `BufWinEnter`
-  autocmd, so they don't leak into real files opened in the same window.
-- **Keys** are mapped `nowait`, except `]`/`[`/`]n`/`[n`. Neovim 0.11's
-  global `]d`, `[q`… would otherwise make `]` wait, and `]n` needs `]` to
-  wait.
-- Syntax highlighting is eager: a 2,000-line diff takes about 200–250 ms
-  to open, including syntax and word diff. The test suite prints the
-  timing. If large PRs feel slow, make it per-file-on-view.
+**Review order.** `guide.order` produces the file order and
+`guide.steps(sections)` the section-hunk order; `overlay.step` walks
+whichever applies.
 
 ## Real files
 
 - `overlay.marks(f, side, n)` (pure) computes the tinted lines and the
   removed blocks. A removed run shows as virtual lines above its
-  replacement, or below the preceding line for a pure deletion.
-- Comment and finding boxes are virtual lines under their last line, drawn
-  by `comments.lua` for both views. In guide order the current section's
+  replacement, or below the preceding line for a pure deletion. Tints are
+  `line_hl_group` at priority 10, under everything else.
+- Comment and finding boxes are virtual lines under their last line, built
+  by `comments.lua` and placed by `overlay.mark`. In guide order the current section's
   box (`comments.section_box`) sits above its hunk; collapsed boxes are
   keyed `c:`, `f:` or `s:` plus the id on the session.
-- `<CR>` on changed files is an expr mapping: it opens the float on a box
-  line and otherwise returns `<CR>` unchanged.
+- `<CR>` on changed files opens the float on a box line and otherwise runs
+  `normal! <CR>`. It is not an expr mapping: those run under textlock and
+  can't open windows.
+- **Keys** are buffer-local on changed files (`map_keys` on `BufWinEnter`),
+  removed from every buffer on `:Purr close`.
 - Removed files, and every file of a branch that isn't checked out, open
   as read-only `git show` buffers (`b:purr_file`, `b:purr_side`).
 - Next, previous and opening files from the panel always target the code
-  window (`overlay.code_win`), never the panel or the user's explorer. A
-  start screen (snacks dashboard, alpha, mini.starter) is replaced rather
-  than split beside.
+  window (`overlay.code_win`), never the panel, the user's explorer or the
+  side-by-side base window. A start screen (snacks dashboard, alpha,
+  mini.starter) is replaced rather than split beside.
+
+## Side by side
+
+`layout = "side_by_side"` (or `:Purr layout`) keeps the real file as the
+code window and adds a window on its left with the base version (a
+`git show` buffer). `overlay.sync_split(win)` runs on every `BufWinEnter`
+in an eligible window: a modified or renamed file's head opens or updates
+the base window, anything else (an added or removed file, a file outside
+the review, the overlay off) closes it. `state.syncing` guards against the
+`BufWinEnter` that setting the base window's buffer fires.
+
+- **Neovim's diff mode does the alignment.** Two files of different lengths
+  can't share a plain `scrollbind`; `:diffthis` on both windows gives filler
+  lines, scroll and cursor binding and `DiffText` word marks for free, and
+  `:diffoff` restores the code window's options. The colours come from
+  `winhighlight` (`DiffAdd:PurrAdded` on the head, `DiffAdd:PurrRemoved` on
+  the base, `DiffText` → `Purr*Text`); the code window's own
+  `winhighlight` is saved and restored.
+- **No tints or removed blocks** on either side (`file_marks`): diff mode
+  shows the changes. Each side draws its own comment boxes; file comments
+  and the guide's file summary go on the head side.
+- **Padding.** Virtual lines (boxes, the section box) are not part of diff
+  mode's alignment, so `overlay.pad` counts them on each side by head line
+  (`map_line` maps base lines over) and adds empty virtual lines on the
+  other side, at the matching line, in `pad_ns`. A box inside a hunk can
+  sit a few rows off until the hunk ends; the rows after it line up.
+- Closing either window by hand (`WinClosed`) goes back to one window.
 
 ## Chats
 
@@ -174,7 +181,9 @@ written. `gh` and `claude` are stubbed on `PATH`: the `claude` stub replays
 and that the skill's example guide validates.
 
 Headless caveats: `feedkeys` doesn't fire `CursorMoved`, so tests fire it
-by hand, and `redrawstatus` is skipped when there's no UI.
+by hand, and `redrawstatus` is skipped when there's no UI. Windows stay 80
+columns wide whatever `columns` says, so `tests/run.lua` sets a 30-column
+panel to leave the code window room.
 
 ## Follow-ups
 
@@ -188,7 +197,9 @@ Ideas that fit the design but aren't built yet:
 - **Commit ranges** (`:Purr a..b`) and stepping commit by commit. Small.
 - **Other chat CLIs.** The chat runs `claude`; another agent CLI needs its
   own args and stream parser in `ask.lua`. Medium.
-- **Lazy syntax highlighting** per file as it comes into view, if large
-  diffs feel slow. Small.
-- **Side-by-side `topfill`.** Virtual lines scrolled half off the top can
-  differ by a few rows between the two sides until the next scroll.
+- **Word diff inline.** Side by side gets changed words from diff mode;
+  inline could mark them on an added line that replaces a removed one.
+  Small.
+- **Side-by-side box alignment inside a hunk.** Padding lines up the rows
+  after a hunk, not a box inside one; placing the pad after the other
+  side's filler lines would fix it. Small.

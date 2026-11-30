@@ -1,5 +1,5 @@
--- Chats: a read-only `claude -p` session per anchor, streamed into the Purr panel's `chat` view (or a split in the
--- diff tab), saved under threads/, marked on its lines in both views.
+-- Chats: a read-only `claude -p` session per anchor, streamed into the Purr panel's `chat` view, saved under
+-- threads/, marked on their lines.
 local store = require("purr.store")
 
 local M = {}
@@ -373,11 +373,9 @@ local function now() return os.date("!%Y-%m-%dT%H:%M:%SZ") end
 
 local function list_open() return vim.fn.getqflist({ title = 0 }).title == M.LIST_TITLE end
 
---- Re-mark threads in both views.
+--- Re-mark threads.
 local function remark()
   pcall(function() require("purr.overlay").refresh() end)
-  local dv = require("purr.diffview")
-  if dv.state and vim.api.nvim_buf_is_valid(dv.state.buf) then M.mark_diff(dv.state) end
 end
 
 local function save(t)
@@ -407,40 +405,12 @@ function M.mark(buf, file, side)
   end
 end
 
---- The same marks on the diff tab's lines (state `st`).
-function M.mark_diff(st)
-  vim.api.nvim_set_hl(0, "PurrThread", { link = "DiagnosticHint", default = true })
-  vim.api.nvim_buf_clear_namespace(st.buf, M.ns, 0, -1)
-  local m = require("purr.model")
-  for _, t in ipairs(threads()) do
-    local a = t.anchor
-    local l = #t.messages > 0 and st.model and m.find(st.model, a.file, a.side, a.startLine)
-    if l then vim.api.nvim_buf_set_extmark(st.buf, M.ns, l - 1, 0, sign(t)) end
-  end
-end
-
 -- The chat buffer -----------------------------------------------------------------
 
 local hl_ns = vim.api.nvim_create_namespace("purr.chat")
 
-local function in_diff_tab()
-  local dv = require("purr.diffview")
-  return dv.state and vim.api.nvim_tabpage_is_valid(dv.state.tab) and vim.api.nvim_get_current_tabpage() == dv.state.tab
-end
-
---- The diff tab's chat window, if open.
-function M.diff_win()
-  local st = require("purr.diffview").state
-  local w = st and st.chat_win
-  if w and vim.api.nvim_win_is_valid(w) then return w end
-end
-
---- Hide the chat in whichever place the cursor is (diff tab split or panel).
-local function hide()
-  local w = M.diff_win()
-  if w and vim.api.nvim_get_current_win() == w then return vim.api.nvim_win_close(w, true) end
-  require("purr.panel").hide()
-end
+--- Hide the chat (the panel).
+local function hide() require("purr.panel").hide() end
 
 M.own = nil -- a chat buffer when there is no panel
 
@@ -480,10 +450,8 @@ function M.buf()
   vim.keymap.set({ "n", "i" }, "<C-s>", function() vim.cmd("stopinsert | write") end,
     vim.tbl_extend("force", o, { desc = "purr: send" }))
   vim.keymap.set("n", "q", hide, vim.tbl_extend("force", o, { desc = "purr: hide the chat" }))
-  vim.keymap.set("n", "<Tab>", function()
-    if M.diff_win() == vim.api.nvim_get_current_win() then return hide() end
-    require("purr.panel").cycle()
-  end, vim.tbl_extend("force", o, { desc = "purr: next panel view" }))
+  vim.keymap.set("n", "<Tab>", function() require("purr.panel").cycle() end,
+    vim.tbl_extend("force", o, { desc = "purr: next panel view" }))
   return b
 end
 
@@ -657,25 +625,9 @@ local function append(t, text)
   cursor_end(b)
 end
 
---- The window showing the chat: a split right of the diff in the diff tab,
---- else the Purr panel on its `chat` view. Opens it if needed.
+--- The window showing the chat: the Purr panel on its `chat` view. Opens it if needed.
 local function chat_win()
-  local b = M.buf()
-  if in_diff_tab() then
-    local st = require("purr.diffview").state
-    local w = M.diff_win()
-    if not w then
-      local center = require("purr.diffview").center_win(st)
-      w = vim.api.nvim_open_win(b, false, { split = "right", win = center, width = purr().config.panel_width })
-      st.chat_win = w
-      for k, v in pairs(vim.tbl_extend("force", { number = false, relativenumber = false, signcolumn = "no",
-        foldcolumn = "0", statuscolumn = " ", winfixwidth = true, list = false, cursorline = false,
-        fillchars = "eob: " }, M.win_opts)) do
-        vim.api.nvim_set_option_value(k, v, { scope = "local", win = w })
-      end
-    end
-    return w
-  end
+  M.buf()
   local panel = require("purr.panel")
   if not panel.state then return nil end
   if not (panel.win() and panel.state.view == "chat") then panel.show("chat") end
@@ -879,15 +831,9 @@ function M.start(anchor, question, strong, covering)
   return t, b
 end
 
---- The anchor at lines l1..l2 of the current buffer (diff tab or real file), or nil, err.
+--- The anchor at lines l1..l2 of the current buffer, or nil, err.
 function M.anchor_here(l1, l2)
   if l2 < l1 then l1, l2 = l2, l1 end
-  local dv = require("purr.diffview")
-  if dv.state and vim.api.nvim_get_current_buf() == dv.state.buf then
-    local a, err = require("purr.comments").anchor_for(dv.state, l1, l2)
-    if not a or a.fileLevel or not a.line then return nil, err or "ask about a line, not a header" end
-    return { file = a.file, startLine = a.line, endLine = a.endLine or a.line, side = a.side }
-  end
   local ov = require("purr.overlay")
   local i, side = ov.file_of(vim.api.nvim_get_current_buf())
   if not i then return nil, "not a file of this review" end
@@ -918,15 +864,8 @@ function M.ask_about(x)
   return M.start({ file = x.file, startLine = x.line, endLine = x.endLine or x.line, side = x.side or "head" })
 end
 
---- :Purr chat / <Tab> in the diff: show / hide the chat.
+--- :Purr chat: show / hide the chat.
 function M.toggle()
-  if in_diff_tab() then
-    local w = M.diff_win()
-    if w then return vim.api.nvim_win_close(w, true) end
-    local t = (M.shown and by_id(M.shown)) or M.last_thread()
-    if not t then return notify("no chat yet: a on a line asks Claude about it") end
-    return M.show(t)
-  end
   require("purr.panel").toggle("chat")
 end
 
@@ -944,7 +883,7 @@ function M.list(open)
         item.filename = s.top .. "/" .. a.file
       elseif f then
         local rev = a.side == "base" and s.target.base or (s.target.headOid or s.target.head)
-        item.bufnr = require("purr.diffview").show_buf({ session = s }, rev,
+        item.bufnr = require("purr.overlay").show_buf(s, rev,
           a.side == "base" and (f.old_path or f.path) or f.path, a.side)
       end
       table.insert(items, item)

@@ -1,14 +1,20 @@
--- Real files: the diff drawn over any buffer of a changed file (added lines tinted, removed lines
--- as virtual lines, comment boxes), the file keys, and next / previous /
--- viewed in review order. `marks` and `order` are pure.
+-- The review view: the diff drawn over any buffer of a changed file, the file
+-- keys, and next / previous / viewed in review order. Two layouts: inline
+-- (added lines tinted, removed lines as virtual lines) and side by side (the
+-- base version in a window on the left, both in diff mode). `marks`,
+-- `map_line` and `order` are pure.
 local git = require("purr.git")
 local model = require("purr.model")
 
 local M = {}
 
 M.ns = vim.api.nvim_create_namespace("purr.overlay")
+M.pad_ns = vim.api.nvim_create_namespace("purr.overlay.pad")
 
---- { session, on, current = file index, code_win } while a session is active.
+M.layouts = { "inline", "side_by_side" }
+
+--- { session, on, layout, current = file index, code_win, split = { head, base, whl } }
+--- while a session is active; `split` while the side-by-side windows are open.
 M.state = nil
 
 local function purr() return require("purr") end
@@ -74,28 +80,37 @@ function M.marks(f, side, line_count)
   return out
 end
 
---- Head line for base line `n` of `f` (through the hunks' offsets).
-function M.base_to_head(f, n)
+--- The line of `f` on the other side for line `n` on `side` ("head" or
+--- "base"), through the hunks: the same line for context; for a line only on
+--- `side`, the other side's last line before it (at least 1).
+function M.map_line(f, side, n)
+  local mine, other = side, side == "base" and "head" or "base"
+  local only = side == "base" and "-" or "+"
+  -- a range with no lines starts after its line
+  local function start(r) return r.count == 0 and r.start + 1 or r.start end
   local offset = 0
   for _, h in ipairs(f.hunks) do
-    if n < h.base.start then break end
-    local old, new = h.base.start, h.head.start
+    if n < start(h[mine]) then break end
+    local a, b = start(h[mine]), start(h[other])
     for _, line in ipairs(h.lines) do
       local c = line:sub(1, 1)
       if c == " " then
-        if old == n then return new end
-        old, new = old + 1, new + 1
-      elseif c == "-" then
-        if old == n then return math.max(new - 1, 1) end
-        old = old + 1
-      elseif c == "+" then
-        new = new + 1
+        if a == n then return b end
+        a, b = a + 1, b + 1
+      elseif c == only then
+        if a == n then return math.max(b - 1, 1) end
+        a = a + 1
+      elseif c ~= "\\" then
+        b = b + 1
       end
     end
-    offset = (h.head.start + h.head.count) - (h.base.start + h.base.count)
+    offset = (start(h[other]) + h[other].count) - (start(h[mine]) + h[mine].count)
   end
   return n + offset
 end
+
+--- Head line for base line `n` of `f`.
+function M.base_to_head(f, n) return M.map_line(f, "base", n) end
 
 --- `purr 3/9 · path · M +42 −7 · ✓`
 function M.echo_line(s, i)
@@ -155,10 +170,24 @@ local function box(c, width)
   return cm().box(c, width, cm().is_collapsed(s, c))
 end
 
+--- Is file `f` shown side by side (a base and a head to compare)?
+local function split_file(f)
+  return M.state.layout == "side_by_side" and f.status ~= "added" and f.status ~= "deleted"
+end
+
+--- What the overlay draws on a buffer of file `f`'s `side`: M.marks inline;
+--- side by side only the boxes (diff mode draws the changes).
+local function file_marks(f, side, line_count)
+  if split_file(f) then return { tint = {}, blocks = {} } end
+  return M.marks(f, side, line_count)
+end
+
 --- Comments and findings of file `f` (head path) on `side` of a buffer:
---- { [row] = { below = {c…}, above = {c…} } } plus the base ones placed in
---- the removed blocks (`block.comments`).
+--- { [row] = { below = {c…}, above = {c…} } } plus, inline, the base ones
+--- placed in the removed blocks (`block.comments`). Side by side each side
+--- shows its own, file comments on the head side.
 local function place_comments(st, f, side, marks, line_count)
+  local split = split_file(f)
   local rows, last = {}, math.max(line_count - 1, 0)
   local function at(row, where, c)
     row = math.max(0, math.min(row, last))
@@ -174,10 +203,10 @@ local function place_comments(st, f, side, marks, line_count)
     if c.file == f.path or (is_finding[c] and c.file == f.old_path and side == "base") then
       local n = c.endLine or c.line
       if c.fileLevel then
-        at(0, "above", c)
+        if not (split and side == "base") then at(0, "above", c) end
       elseif (c.side or "head") == side then
         at(n - 1, "below", c)
-      elseif c.side == "base" and side == "head" then
+      elseif c.side == "base" and side == "head" and not split then
         local placed = false
         for _, b in ipairs(marks.blocks) do
           if n >= b.first and n <= b.last then
@@ -208,11 +237,11 @@ function M.mark(buf)
   vim.api.nvim_buf_clear_namespace(buf, M.ns, 0, -1)
   M.map_keys(buf)
   vim.b[buf].purr_rows = nil
-  if not st.on then return end
+  if not st.on then return M.pad() end
   cm().set_hl()
   local f = st.session.files[i]
   local n = vim.api.nvim_buf_line_count(buf)
-  local marks = M.marks(f, side, n)
+  local marks = file_marks(f, side, n)
   local rows = place_comments(st, f, side, marks, n)
   local function set(row, opts) pcall(vim.api.nvim_buf_set_extmark, buf, M.ns, row, 0, opts) end
   for row, group in pairs(marks.tint) do
@@ -220,6 +249,11 @@ function M.mark(buf)
   end
   local width, ts = math.max(vim.o.columns, 80), vim.bo[buf].tabstop
   local bw = box_width(buf)
+  -- the guide's summary of the file above its first line
+  local entry = st.session.guide and require("purr.guide").entry(st.session.guide, f)
+  if entry and (entry.summary or entry.check) and side == (f.status == "deleted" and "base" or "head") then
+    set(0, { virt_lines = cm().summary_lines(entry, bw), virt_lines_above = true })
+  end
   local boxed = {}
   for _, b in ipairs(marks.blocks) do
     local virt = {}
@@ -247,6 +281,7 @@ function M.mark(buf)
   table.sort(list)
   vim.b[buf].purr_rows = list
   pcall(function() require("purr.ask").mark(buf, f.path, side) end) -- chat sign
+  M.pad()
 end
 
 --- The comments whose box sits at buffer line `l` (1-based) of `buf`.
@@ -256,7 +291,7 @@ function M.comments_at(buf, l)
   local st = M.state
   local f = st.session.files[i]
   local n = vim.api.nvim_buf_line_count(buf)
-  local marks = M.marks(f, side, n)
+  local marks = file_marks(f, side, n)
   local rows = place_comments(st, f, side, marks, n)
   local out = {}
   local r = rows[l - 1]
@@ -279,13 +314,29 @@ function M.refresh()
   if h and vim.api.nvim_buf_is_valid(h.buf) then section_header(M.state.session, h.p, h.buf) end
 end
 
---- :Purr overlay: the overlay on / off for all buffers (the file keys stay).
+--- :Purr overlay: the overlay on / off for all buffers (the file keys stay);
+--- off also closes the side-by-side base window.
 function M.toggle()
   local st = M.state
   if not st then return end
   st.on = not st.on
   M.refresh()
+  M.sync_split(M.code_win())
   notify("overlay " .. (st.on and "on" or "off"))
+end
+
+--- :Purr layout: inline <-> side by side (or `layout`, one of M.layouts).
+function M.set_layout(layout)
+  local st = M.state
+  if not st then return end
+  if layout and not vim.tbl_contains(M.layouts, layout) then
+    return notify("layouts: " .. table.concat(M.layouts, ", "), vim.log.levels.WARN)
+  end
+  st.layout = layout or (st.layout == "inline" and "side_by_side" or "inline")
+  local w = M.code_win()
+  M.refresh()
+  M.sync_split(w)
+  notify("layout " .. st.layout:gsub("_", " "))
 end
 
 -- Windows ------------------------------------------------------------------------------
@@ -293,7 +344,7 @@ end
 local function eligible(w)
   if not (w and vim.api.nvim_win_is_valid(w)) then return false end
   if vim.api.nvim_win_get_config(w).relative ~= "" then return false end
-  if require("purr.panel").is_panel(w) then return false end
+  if require("purr.panel").is_panel(w) or vim.w[w].purr_base then return false end
   local b = vim.api.nvim_win_get_buf(w)
   return vim.bo[b].buftype == "" or vim.b[b].purr_file ~= nil
 end
@@ -334,11 +385,123 @@ function M.code_win()
   return best
 end
 
+--- A read-only scratch buffer with `path` at `rev` (`git show`) for session
+--- `s`; `side` ("head"|"base") tells the overlay which side of the diff it shows.
+function M.show_buf(s, rev, path, side)
+  local name = ("purr://%s/%s"):format(rev:sub(1, 12), path)
+  local b = vim.fn.bufnr("^" .. vim.fn.escape(name, "^$.*~[]\\/") .. "$")
+  if b > 0 and vim.api.nvim_buf_is_loaded(b) then return b end
+  local lines = git.show(s.top, rev, path) or {}
+  b = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_name(b, name)
+  vim.b[b].purr_file, vim.b[b].purr_side = path, side
+  vim.api.nvim_buf_set_lines(b, 0, -1, false, lines)
+  vim.bo[b].modifiable, vim.bo[b].readonly, vim.bo[b].bufhidden = false, true, "hide"
+  local ft = vim.filetype.match({ filename = path, contents = lines })
+  if ft then vim.bo[b].filetype = ft end
+  return b
+end
+
 --- A read-only `git show` buffer for file `f` on `side`.
 local function show_buf(s, f, side)
   local rev = side == "base" and s.target.base or (s.target.headOid or s.target.head)
   local path = side == "base" and f.old_path or f.path
-  return require("purr.diffview").show_buf({ session = s }, rev, path, side)
+  return M.show_buf(s, rev, path, side)
+end
+
+-- Side by side ---------------------------------------------------------------------------
+
+local function valid(w) return w and vim.api.nvim_win_is_valid(w) end
+
+local base_whl = "DiffAdd:PurrRemoved,DiffChange:PurrRemoved,DiffText:PurrRemovedText,DiffDelete:PurrFiller"
+local head_whl = "DiffAdd:PurrAdded,DiffChange:PurrAdded,DiffText:PurrAddedText,DiffDelete:PurrFiller"
+
+--- Back to one window: close the base window, the code window out of diff mode.
+local function unsplit()
+  local sp = M.state and M.state.split
+  if not sp then return end
+  M.state.split = nil
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(b) then vim.api.nvim_buf_clear_namespace(b, M.pad_ns, 0, -1) end
+  end
+  if valid(sp.head) then
+    vim.api.nvim_win_call(sp.head, function() vim.cmd("diffoff") end)
+    vim.api.nvim_set_option_value("winhighlight", sp.whl, { scope = "local", win = sp.head })
+  end
+  if valid(sp.base) then pcall(vim.api.nvim_win_close, sp.base, true) end
+end
+
+--- Side by side: when window `win` shows the head of a changed file, open (or
+--- update) the base window on its left and put both in diff mode; otherwise,
+--- if `win` was the head window, back to one window. Inline: one window.
+function M.sync_split(win)
+  local st = M.state
+  if not (st and valid(win)) or st.syncing then return end
+  local i, side = M.file_of(vim.api.nvim_win_get_buf(win))
+  local f = i and st.session.files[i]
+  local sp = st.split
+  if not (st.on and f and side == "head" and split_file(f)) then
+    if sp and (sp.head == win or not st.on or st.layout ~= "side_by_side") then unsplit() end
+    return
+  end
+  if sp and (sp.head ~= win or not valid(sp.base)) then unsplit(); sp = nil end
+  st.syncing = true
+  local base = show_buf(st.session, f, "base")
+  if sp then
+    if vim.api.nvim_win_get_buf(sp.base) ~= base then vim.api.nvim_win_set_buf(sp.base, base) end
+  else
+    sp = { head = win, whl = vim.api.nvim_get_option_value("winhighlight", { scope = "local", win = win }) }
+    sp.base = vim.api.nvim_open_win(base, false, { split = "left", win = win })
+    vim.w[sp.base].purr_base = true
+    st.split = sp
+    local whl = sp.whl ~= "" and (sp.whl .. ",") or ""
+    vim.api.nvim_set_option_value("winhighlight", base_whl, { scope = "local", win = sp.base })
+    vim.api.nvim_set_option_value("winhighlight", whl .. head_whl, { scope = "local", win = win })
+  end
+  for _, w in ipairs({ sp.base, sp.head }) do
+    vim.api.nvim_win_call(w, function() vim.cmd("diffthis") end)
+  end
+  st.syncing = false
+  M.mark(base)
+  M.pad()
+end
+
+--- Side by side: pad the virtual lines (boxes, summaries, the section box)
+--- of each side with empty ones on the other, at the matching line, so the
+--- two windows stay aligned.
+function M.pad()
+  local sp = M.state and M.state.split
+  if not (sp and valid(sp.head) and valid(sp.base)) then return end
+  local bufs = { head = vim.api.nvim_win_get_buf(sp.head), base = vim.api.nvim_win_get_buf(sp.base) }
+  local i = M.file_of(bufs.head)
+  if not i then return end
+  local f = M.state.session.files[i]
+  -- virtual line counts by head line (0-based) and above/below
+  local counts = { head = {}, base = {} }
+  for side, b in pairs(bufs) do
+    vim.api.nvim_buf_clear_namespace(b, M.pad_ns, 0, -1)
+    for _, x in ipairs(vim.api.nvim_buf_get_extmarks(b, -1, 0, -1, { details = true, type = "virt_lines" })) do
+      local d = x[4]
+      local row = side == "head" and x[2] or (M.map_line(f, "base", x[2] + 1) - 1)
+      local k = row .. (d.virt_lines_above and "a" or "b")
+      counts[side][k] = (counts[side][k] or 0) + #(d.virt_lines or {})
+    end
+  end
+  for side, b in pairs(bufs) do
+    local other = side == "head" and "base" or "head"
+    local last = vim.api.nvim_buf_line_count(b) - 1
+    for k, n in pairs(counts[other]) do
+      local missing = n - (counts[side][k] or 0)
+      if missing > 0 then
+        local row, above = tonumber(k:sub(1, -2)), k:sub(-1) == "a"
+        if side == "base" then row = M.map_line(f, "head", row + 1) - 1 end
+        local virt = {}
+        for _ = 1, missing do table.insert(virt, { { "", "Normal" } }) end
+        pcall(vim.api.nvim_buf_set_extmark, b, M.pad_ns, math.max(0, math.min(row, last)), 0,
+          { virt_lines = virt, virt_lines_above = above })
+      end
+    end
+  end
 end
 
 --- Open file `i` (index into session.files) in the code window, cursor on
@@ -403,9 +566,9 @@ function section_header(s, p, buf, scroll)
     if vim.api.nvim_buf_is_loaded(b) then vim.api.nvim_buf_clear_namespace(b, M.section_ns, 0, -1) end
   end
   M.state.header = { buf = buf, p = p }
-  if not M.state.on then return end
+  if not M.state.on then return M.pad() end
   local sec = s.sections[p.section]
-  require("purr.diffview").set_highlights()
+  M.set_highlights()
   cm().set_hl()
   local row = math.max(M.hunk_line(s.files[p.file], p.hunk) - 1, 0)
   M.state.header.row = row
@@ -414,6 +577,7 @@ function section_header(s, p, buf, scroll)
   -- the box at the top of the window, the hunk under it (virtual lines
   -- above line 1 only show with topfill)
   if scroll then vim.fn.winrestview({ topline = row + 1, topfill = 999 }) end
+  M.pad()
 end
 
 --- The guide section whose box sits above line `l` (1-based) of `buf`, or nil.
@@ -543,7 +707,7 @@ function M.comment(l1, l2, file_level)
   local head = { file = f.path, line = l1, endLine = l2 ~= l1 and l2 or nil, side = side }
   if side == "base" then return cm().write(ost(), { anchor = head }) end
   local block
-  for _, b in ipairs(M.marks(f, "head", vim.api.nvim_buf_line_count(buf)).blocks) do
+  for _, b in ipairs(file_marks(f, "head", vim.api.nvim_buf_line_count(buf)).blocks) do
     if (b.above and b.row >= l1 - 1 and b.row <= l2 - 1) or (not b.above and b.row == l2 - 1) then block = b end
   end
   if not block then return cm().write(ost(), { anchor = head }) end
@@ -585,18 +749,6 @@ function M.step_comment(dir)
   if l then vim.api.nvim_win_set_cursor(0, { l, 0 }) end
 end
 
---- :Purr diff from a real buffer: the diff tab at this file and line.
-function M.diff()
-  local st = M.state
-  local i, side = M.file_of(vim.api.nvim_get_current_buf())
-  local pos
-  if i then
-    local f = st.session.files[i]
-    pos = { path = f.path, side = side, line = vim.api.nvim_win_get_cursor(0)[1] }
-  end
-  require("purr.diffview").open(st.session, pos)
-end
-
 -- Keys ----------------------------------------------------------------------------------
 
 M.key_actions = {
@@ -609,7 +761,7 @@ M.key_actions = {
   ask = function() purr().command({ "ask" }) end,
   ask_strong = function() purr().command({ "ask" }, { bang = true }) end,
   overview = function() require("purr.panel").show("overview") end,
-  diff = function() M.diff() end,
+  layout = function() M.set_layout() end,
   panel = function() require("purr.panel").toggle() end,
   collapse = function() M.collapse(false) end,
   collapse_all = function() M.collapse(true) end,
@@ -638,10 +790,11 @@ function M.map_keys(buf)
   end
   map("n", fk.next_comment, function() M.step_comment(1) end, "next comment")
   map("n", fk.prev_comment, function() M.step_comment(-1) end, "previous comment")
+  -- not an expr mapping: those may not open windows (textlock)
   vim.keymap.set("n", "<CR>", function()
-    if M.state and M.enter() then return "" end
-    return "<CR>"
-  end, { buffer = buf, expr = true, desc = "purr: comments on this line" })
+    if M.state and M.enter() then return end
+    vim.cmd(("normal! %d\r"):format(vim.v.count1))
+  end, { buffer = buf, desc = "purr: comments on this line" })
 end
 
 local function unmap_keys(buf)
@@ -658,11 +811,25 @@ end
 
 --- Start the overlay for session `s`: autocmds on every buffer, mark the loaded ones.
 function M.start(s)
-  require("purr.diffview").set_highlights()
-  M.state = { session = s, on = true }
+  M.set_highlights()
+  local layout = purr().config.layout
+  if not vim.tbl_contains(M.layouts, layout) then
+    notify(("layout %q: use %s"):format(tostring(layout), table.concat(M.layouts, " or ")), vim.log.levels.WARN)
+    layout = "inline"
+  end
+  M.state = { session = s, on = true, layout = layout }
   local group = vim.api.nvim_create_augroup("purr.overlay", {})
   vim.api.nvim_create_autocmd({ "BufWinEnter", "BufReadPost" }, { group = group, callback = function(ev)
-    if M.state then M.mark(ev.buf) end
+    if not M.state then return end
+    M.mark(ev.buf)
+    local w = vim.api.nvim_get_current_win()
+    if ev.event == "BufWinEnter" and vim.api.nvim_win_get_buf(w) == ev.buf and eligible(w) then M.sync_split(w) end
+  end })
+  -- a side's window closed by hand: back to one window
+  vim.api.nvim_create_autocmd("WinClosed", { group = group, callback = function(ev)
+    local sp = M.state and M.state.split
+    local w = tonumber(ev.match)
+    if sp and (w == sp.base or w == sp.head) then vim.schedule(unsplit) end
   end })
   vim.api.nvim_create_autocmd("BufEnter", { group = group, callback = function(ev)
     if not M.state then return end
@@ -680,6 +847,7 @@ end
 function M.stop()
   if not M.state then return end
   pcall(vim.api.nvim_del_augroup_by_name, "purr.overlay")
+  unsplit()
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_valid(b) then
       vim.api.nvim_buf_clear_namespace(b, M.ns, 0, -1)
@@ -689,5 +857,54 @@ function M.stop()
   end
   M.state = nil
 end
+
+-- Highlights ---------------------------------------------------------------------
+
+--- Mix RGB colour `a` into `b`: `alpha` of `a`, the rest `b`.
+function M.blend(a, b, alpha)
+  local out = 0
+  for _, shift in ipairs({ 65536, 256, 1 }) do
+    local ca, cb = math.floor(a / shift) % 256, math.floor(b / shift) % 256
+    out = out + math.floor(ca * alpha + cb * (1 - alpha) + 0.5) * shift
+  end
+  return out
+end
+
+local function hl(name) return vim.api.nvim_get_hl(0, { name = name, link = false }) end
+
+--- A background of `group`'s colour mixed into Normal's,
+--- or nil without 'termguicolors' or colours to mix.
+local function tint(group, alpha, use_fg)
+  local d = hl(group)
+  local c = use_fg and d.fg or (d.bg or d.fg)
+  local normal = hl("Normal").bg
+  if not (vim.o.termguicolors and c) then return nil end
+  -- a foreground colour is bright: use less of it
+  if not d.bg or use_fg then alpha = alpha / 2.5 end
+  return normal and M.blend(c, normal, alpha) or c
+end
+
+function M.set_highlights()
+  local function set(name, spec, link)
+    spec = (next(spec) or not link) and spec or { link = link }
+    spec.default = true
+    vim.api.nvim_set_hl(0, name, spec)
+  end
+  local add, del = tint("DiffAdd", 0.3), tint("DiffDelete", 0.3)
+  local add_text, del_text = tint("DiffAdd", 0.6), tint("DiffDelete", 0.6)
+  set("PurrAdded", { bg = add }, "DiffAdd")
+  set("PurrRemoved", { bg = del }, "DiffDelete")
+  set("PurrAddedText", { bg = add_text }, "DiffText")
+  set("PurrRemovedText", { bg = del_text }, "DiffText")
+  local fill = tint("Normal", 0.1, true)
+  set("PurrFiller", fill and { fg = hl("NonText").fg, bg = fill } or {}, "NonText")
+  vim.api.nvim_set_hl(0, "PurrSectionWhy", { link = "Normal", default = true })
+  vim.api.nvim_set_hl(0, "PurrSectionCheck", { link = "DiagnosticInfo", default = true })
+end
+
+vim.api.nvim_create_autocmd("ColorScheme", {
+  group = vim.api.nvim_create_augroup("purr.overlay.hl", {}),
+  callback = function() M.set_highlights() end,
+})
 
 return M
