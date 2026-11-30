@@ -216,11 +216,13 @@ describe("guide order in real files", function()
   local function section_virt()
     local out = {}
     for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, ov.section_ns, 0, -1, { details = true })) do
-      for _, vl in ipairs(m[4].virt_lines or {}) do table.insert(out, vl[1][1]) end
+      for _, vl in ipairs(m[4].virt_lines or {}) do
+        table.insert(out, vim.trim(table.concat(vim.tbl_map(function(c) return c[1] end, vl))))
+      end
     end
     return out
   end
-  it("next / prev step through section hunks with the section header above", function()
+  it("next / prev step through section hunks with the section box above", function()
     vim.fn.writefile({ vim.json.encode({ viewed = vim.empty_dict(), comments = {} }) }, store.dir(dir, key) .. "/review.json")
     vim.cmd("silent! tabonly")
     vim.fn.chdir(dir)
@@ -228,7 +230,15 @@ describe("guide order in real files", function()
     vim.cmd("Purr")
     assert.equal(dir .. "/app/handlers/notebooks.py", name())
     assert.matches("^purr §1 1/10 · app/handlers/notebooks.py", ov.last_echo)
-    assert.equal("§ 1. Routes: the read handlers call can_read", section_virt()[1])
+    assert.matches("^╭─ § 1 · read · entry point ─[─]*╮$", section_virt()[1])
+    assert.matches("^│ Routes: the read handlers call", section_virt()[2])
+    assert.matches("^╰[─]+╯$", section_virt()[#section_virt()])
+    -- the collapse key folds the box when the cursor is on the hunk's first line
+    vim.cmd("Purr collapse")
+    assert.equal(1, #section_virt())
+    assert.matches("^▸ § 1 · read  Routes: the read handlers", section_virt()[1])
+    vim.cmd("Purr collapse")
+    assert.truthy(#section_virt() > 1, "expanded again")
     vim.cmd("Purr next")
     assert.equal(dir .. "/migrations/0007_notebook_members.sql", name())
     vim.cmd("Purr next")
@@ -236,7 +246,7 @@ describe("guide order in real files", function()
     vim.cmd("Purr next") -- the shared handlers hunk again, in section 2
     assert.equal(dir .. "/app/handlers/notebooks.py", name())
     assert.matches("^purr §2 4/10", ov.last_echo)
-    assert.equal("§ 2. Policy: authz.can_read", section_virt()[1])
+    assert.matches("^│ Policy: authz%.can_read +│$", section_virt()[2])
     vim.cmd("Purr prev")
     assert.equal(dir .. "/app/authz.py", name())
   end)

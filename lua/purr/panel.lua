@@ -40,15 +40,14 @@ end
 
 local win_opts = {
   number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", list = false, spell = false,
-  cursorline = false, winfixwidth = true, statuscolumn = " ", fillchars = "eob: ", foldenable = false,
+  cursorline = false, winfixwidth = true, statuscolumn = " ", fillchars = "eob: ,fold: ", foldenable = false,
+  -- long lines wrap (the panel is narrow), continuation lines indented under their text
+  wrap = true, linebreak = true, breakindent = true, breakindentopt = "shift:2",
   statusline = "%!v:lua.require'purr.panel'.statusline()",
 }
 
 local function set_win_opts(w)
   for k, v in pairs(win_opts) do vim.api.nvim_set_option_value(k, v, { scope = "local", win = w }) end
-  local view = M.state and M.state.view
-  vim.api.nvim_set_option_value("wrap", view == "chat", { scope = "local", win = w })
-  vim.api.nvim_set_option_value("linebreak", true, { scope = "local", win = w })
 end
 
 --- <CR> in the files view: open the file in the code window, the overview,

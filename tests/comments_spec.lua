@@ -41,6 +41,24 @@ describe("pure", function()
     assert.equal(false, cm.set_collapsed(s, { c }, { f }), "all collapsed: expand")
     assert.equal({}, s.collapsed)
   end)
+
+  it("section box: title and tier on the border, why and check inside; collapsed: one line", function()
+    local function text(l) return table.concat(vim.tbl_map(function(c) return c[1] end, l)) end
+    local sec = { id = "s1", n = 1, title = "Routes", tier = "read", tags = { "entry point" },
+      why = { "The handlers call can_read before loading a notebook." }, check = "Is every route covered?" }
+    assert.equal({
+      " ╭─ § 1 · read · entry point ─────────────────────╮",
+      " │ Routes                                         │",
+      " │ • The handlers call can_read before loading a  │",
+      " │   notebook.                                    │",
+      " │ ? Is every route covered?                      │",
+      " ╰────────────────────────────────────────────────╯",
+    }, vim.tbl_map(text, cm.section_box(sec, 50)))
+    assert.equal({ " ▸ § 1 · read  Routes" }, vim.tbl_map(text, cm.section_box(sec, 50, true)))
+    local s = {}
+    assert.equal(true, cm.set_collapsed(s, {}, {}, { sec }))
+    assert.equal({ true, false }, { cm.is_collapsed(s, sec, "s"), cm.is_collapsed(s, sec) })
+  end)
 end)
 
 local dir = vim.fn.tempname()

@@ -129,13 +129,17 @@ produces the file order and `guide.steps(sections)` the section-hunk order;
   removed blocks. A removed run shows as virtual lines above its
   replacement, or below the preceding line for a pure deletion.
 - Comment and finding boxes are virtual lines under their last line, drawn
-  by `comments.lua` for both views.
+  by `comments.lua` for both views. In guide order the current section's
+  box (`comments.section_box`) sits above its hunk; collapsed boxes are
+  keyed `c:`, `f:` or `s:` plus the id on the session.
 - `<CR>` on changed files is an expr mapping: it opens the float on a box
   line and otherwise returns `<CR>` unchanged.
 - Removed files, and every file of a branch that isn't checked out, open
   as read-only `git show` buffers (`b:purr_file`, `b:purr_side`).
 - Next, previous and opening files from the panel always target the code
-  window (`overlay.code_win`), never the panel or the user's explorer.
+  window (`overlay.code_win`), never the panel or the user's explorer. A
+  start screen (snacks dashboard, alpha, mini.starter) is replaced rather
+  than split beside.
 
 ## Chats
 
