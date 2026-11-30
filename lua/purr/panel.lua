@@ -42,12 +42,13 @@ local win_opts = {
   number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", list = false, spell = false,
   cursorline = false, winfixwidth = true, statuscolumn = " ", fillchars = "eob: ,fold: ", foldenable = false,
   -- long lines wrap (the panel is narrow), continuation lines indented under their text
-  wrap = true, linebreak = true, breakindent = true, breakindentopt = "shift:2",
+  wrap = true, linebreak = true, breakindent = true, breakindentopt = "shift:2", conceallevel = 0,
   statusline = "%!v:lua.require'purr.panel'.statusline()",
 }
 
-local function set_win_opts(w)
-  for k, v in pairs(win_opts) do vim.api.nvim_set_option_value(k, v, { scope = "local", win = w }) end
+local function set_win_opts(w, view)
+  local o = view == "chat" and vim.tbl_extend("force", win_opts, require("purr.ask").win_opts) or win_opts
+  for k, v in pairs(o) do vim.api.nvim_set_option_value(k, v, { scope = "local", win = w }) end
 end
 
 --- <CR> in the files view: open the file in the code window, the overview,
@@ -109,11 +110,23 @@ local function new_buf(view)
   return buf
 end
 
-local function chat_lines()
-  local fk = purr().config.file_keys
-  return { "Chat", "", "  No chat yet. Ask Claude about a line:", "",
-    ("  %s on a line or a selection"):format(fk.ask), ("  %s with the stronger model"):format(fk.ask_strong),
-    "  a / A in the diff tab", "", "  :Purr threads lists the chats." }
+--- The chat view before the first chat: what it is and the keys that start
+--- one. Returns lines, { { line, start, end, group } }.
+function M.chat_lines()
+  local fk, k = purr().config.file_keys, purr().config.keys
+  local lines = { "Chat with Claude", "",
+    "  Ask about a line or a selection. The", "  answer streams here; follow-ups keep", "  the context.", "" }
+  local hls = { { 0, 0, #lines[1], "PurrChatTitle" } }
+  local keys = { { fk.ask, "ask about the code" }, { fk.ask_strong, "ask the stronger model" },
+    { k.ask .. " / " .. k.ask_strong, "the same, in the diff tab" }, { ":Purr threads", "every chat so far" } }
+  local width = 0
+  for _, r in ipairs(keys) do width = math.max(width, #r[1]) end
+  for _, r in ipairs(keys) do
+    table.insert(lines, ("  %-" .. width .. "s  %s"):format(r[1], r[2]))
+    table.insert(hls, { #lines - 1, 2, 2 + #r[1], "PurrChatKey" })
+    table.insert(hls, { #lines - 1, 4 + width, #lines[#lines], "PurrChatDim" })
+  end
+  return lines, hls
 end
 
 --- Redraw the views from the session (counts, viewed, comments) and mark the current file.
@@ -135,9 +148,13 @@ function M.render()
   require("purr.overview").render(pst)
   local cb = pst.chat.buf
   if not vim.b[cb].purr_chat then -- ask.lua sets purr_chat and renders here
+    local lines, hls = M.chat_lines()
     vim.bo[cb].modifiable = true
-    vim.api.nvim_buf_set_lines(cb, 0, -1, false, chat_lines())
+    vim.api.nvim_buf_set_lines(cb, 0, -1, false, lines)
     vim.bo[cb].modifiable = false
+    require("purr.ask").set_hl()
+    vim.api.nvim_buf_clear_namespace(cb, ns, 0, -1)
+    for _, h in ipairs(hls) do vim.api.nvim_buf_set_extmark(cb, ns, h[1], h[2], { end_col = h[3], hl_group = h[4] }) end
   end
   M.follow()
 end
@@ -191,7 +208,7 @@ function M.show(view)
   else
     vim.api.nvim_win_set_buf(w, buf)
   end
-  set_win_opts(w)
+  set_win_opts(w, view)
   vim.api.nvim_win_set_width(w, purr().config.panel_width)
   M.render()
   if view == "chat" then require("purr.ask").on_show() end

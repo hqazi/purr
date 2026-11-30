@@ -152,6 +152,16 @@ saved as `.purr/<key>/threads/T<n>.json` and marked with a sign on their
 lines. A half-typed question is kept when switching threads, and a running
 answer keeps streaming.
 
+The chat buffer's text is the transcript (`ask.render`): `## You` and
+`## Claude` headers, which `ask.input` reads the question under and `]]`
+jumps between. Everything else is extmarks drawn by `ask.decorations` (pure)
+and `decorate`: header labels overlaid on the `##` lines, the anchored code
+as virtual lines under the title, the usage at the end of each answer's
+header, and, in their own namespace, the hint on an empty input line and
+the status line (spinner, last tool) of a running answer. The chat window
+sets `conceallevel=2` and the buffer starts treesitter markdown, so `code`
+and emphasis lose their markup and code sketches are highlighted.
+
 ## Tests
 
 `tests/run.lua` is a small `describe`/`it`/`assert` runner run by

@@ -80,6 +80,29 @@ describe("ask (pure)", function()
       "- c1 issue at x.lua:4: on it", "", "Selected code: x.lua:3-4", "```", "3  x", "4  y", "```", "", "Question: q" }, "\n"), p)
   end)
 
+  it("formats usage for a header, the anchored code, and what to draw over a transcript", function()
+    assert.equal("96 tokens", ask.usage_short({ input = 90, output = 6 }))
+    assert.equal("8.5k tokens · $0.012", ask.usage_short({ input = 8412, output = 96, cost = 0.0123 }))
+    assert.equal("12k tokens · <$0.001", ask.usage_short({ input = 12000, output = 0, cost = 0.0002 }))
+    local rows, more = ask.snippet({ "    if x:", "\t  y()", "", "    z" }, 7, 3)
+    assert.equal({ { { 7, "if x:" }, { 8, "  y()" }, { 9, "" } }, 1 }, { rows, more })
+    local t = { messages = {
+      { role = "user", text = "q1" },
+      { role = "assistant", model = "sonnet", text = "a", usage = { input = 1, output = 2 } },
+      { role = "user", text = "q2" },
+    } }
+    local lines = { "T1 · x:1", "", "## You", "q1", "", "## Claude · sonnet", "_› Read x_", "a", "", "_(no answer)_",
+      "", "## You", "q2", "", "## Claude · opus", "so far" }
+    local u = t.messages[2].usage
+    assert.equal({ { row = 2, kind = "you" }, { row = 5, kind = "claude", model = "sonnet", usage = u },
+      { row = 6, kind = "tool" }, { row = 9, kind = "note" }, { row = 11, kind = "you" },
+      { row = 14, kind = "claude", model = "opus" } }, ask.decorations(lines, t))
+    lines = { "## You", "q1", "", "## Claude", "a", "", "## You", "" }
+    assert.equal({ row = 7, kind = "input", empty = true }, ask.decorations(lines, t)[4])
+    lines[8] = "typed"
+    assert.equal(false, ask.decorations(lines, t)[4].empty)
+  end)
+
   it("renders a transcript and reads the question under the last You", function()
     local t = { messages = {
       { role = "user", text = "q1" },
@@ -87,7 +110,7 @@ describe("ask (pure)", function()
       { role = "user", text = "q2" },
       { role = "assistant", model = "opus", text = "", note = "cancelled" },
     } }
-    assert.equal({ "## You", "q1", "", "## Claude · sonnet", "a1", "a2", "", "_tokens: 1 in (0 cached) · 2 out_", "",
+    assert.equal({ "## You", "q1", "", "## Claude · sonnet", "a1", "a2", "",
       "## You", "q2", "", "## Claude · opus", "", "_(cancelled)_", "", "## You", "" }, ask.render(t))
     assert.equal({ "## You", "q", "", "## Claude · opus", "so far" },
       ask.render({ messages = { { role = "user", text = "q" } } }, "opus", "so far"))
@@ -124,6 +147,19 @@ local function golden(name, text)
   if os.getenv("PURR_GOLDEN") then vim.fn.writefile(vim.split(text, "\n"), path) end
   assert.equal(read(path), text, name)
 end
+--- The chat's extmarks in namespace `name`: { row, virt_text, virt_lines, hl_group } (text joined).
+local function chat_marks(name)
+  local out = {}
+  local function join(chunks) return table.concat(vim.tbl_map(function(c) return c[1] end, chunks or {})) end
+  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(ask.buf(), vim.api.nvim_get_namespaces()[name], 0, -1,
+    { details = true })) do
+    local d = m[4]
+    table.insert(out, { row = m[2], virt_text = d.virt_text and join(d.virt_text), hl_group = d.hl_group,
+      virt_lines = d.virt_lines and table.concat(vim.tbl_map(join, d.virt_lines), "\n") })
+  end
+  return out
+end
+local function live() return chat_marks("purr.chat.live") end
 local function marks(b)
   local out = {}
   for _, m in ipairs(vim.api.nvim_buf_get_extmarks(b, ask.ns, 0, -1, { details = true })) do
@@ -180,11 +216,28 @@ describe("chat in real files", function()
     assert.equal(dir, vim.fn.resolve(vim.trim(read(stub_dir .. "/cwd.1"))))
     golden("ask-prompt.txt", stdin(1))
     local l = chat()
-    assert.equal({ "T1 · app/handlers/notebooks.py:26-29 · :w sends", "", "## You",
+    assert.equal({ "T1 · app/handlers/notebooks.py:26-29", "", "## You",
       "Why does search no longer filter?", "", "## Claude · sonnet" }, vim.list_slice(l, 1, 6))
     assert.equal(vim.split(ANSWER, "\n"), vim.list_slice(l, 7, 9))
-    assert.equal({ "_tokens: 8,412 in (5,000 cached) · 96 out · $0.0123 · 2 turns_", "", "## You", "" },
-      vim.list_slice(l, #l - 3))
+    assert.equal({ "", "## You", "" }, vim.list_slice(l, #l - 2))
+    -- drawn over the text: the anchored code under the title, the headers with the usage, the input hint
+    local d = chat_marks("purr.chat")
+    assert.equal({ 0, "PurrChatTitle" }, { d[1].row, d[1].hl_group })
+    assert.equal(table.concat({ "26 │ @route(\"GET\", \"/notebooks/search\")",
+      "27 │ def search_notebooks(request, repo: NotebookRepo, q: str):",
+      "28 │     notebooks = repo.search(team_id=request.team_id, text=q)",
+      "29 │     return NotebookList(items=[NotebookOut.from_row(n) for n in notebooks])" }, "\n"), d[1].virt_lines)
+    local texts = vim.tbl_map(function(m) return m.virt_text end, vim.list_slice(d, 2))
+    assert.equal({ "▍ You ", "▍ Claude · sonnet ", "8.5k tokens · $0.012", "▍ You " }, texts)
+    assert.equal({ { row = #l - 1, virt_text = "Ask a follow-up · <C-s> sends" } }, live())
+    vim.api.nvim_buf_set_lines(0, -2, -1, false, { "x" })
+    vim.api.nvim_exec_autocmds("TextChanged", { buffer = 0 })
+    assert.equal({}, live(), "typing hides the hint")
+    vim.api.nvim_buf_set_lines(0, -2, -1, false, { "" })
+    vim.api.nvim_exec_autocmds("TextChanged", { buffer = 0 })
+    assert.equal(1, #live())
+    assert.equal({ 2, 0, "conceallevel", "list:-1" }, { vim.wo.conceallevel, vim.o.concealcursor == "" and 0 or 1,
+      "conceallevel", vim.wo.breakindentopt })
     assert.matches("T1 answered", notes[#notes].msg)
     local t = store.read_threads(dir, key)[1]
     assert.equal({ "T1", SID, "sonnet", 2, ANSWER }, { t.id, t.sessionId, t.model, #t.messages, t.messages[2].text })
@@ -223,7 +276,11 @@ describe("chat in real files", function()
     vim.wait(2000, function() return ask.runs.T2 and purr.session.threads[2].sessionId ~= nil end, 10)
     assert.truthy(ask.runs.T2, "running")
     assert.falsy(vim.bo[ask.buf()].modifiable)
-    assert.matches("<C%-c> stops", chat()[1])
+    assert.equal("T2 · app/authz.py:8", chat()[1])
+    local st = live()
+    assert.equal(#chat() - 1, st[1].row)
+    local frame = st[1].virt_lines:match("^(%S+) thinking  <C%-c> stops$")
+    assert.truthy(vim.tbl_contains(ask.SPINNER, frame), st[1].virt_lines)
     vim.api.nvim_feedkeys(vim.keycode("<C-c>"), "x", false)
     assert.truthy(idle(), "stopped")
     vim.fn.delete(stub_dir .. "/hang")
@@ -280,6 +337,7 @@ describe("chat in the diff tab, with a guide", function()
     vim.cmd("stopinsert")
     assert.equal(ask.diff_win(), vim.api.nvim_get_current_win())
     assert.equal(st.tab, vim.api.nvim_get_current_tabpage())
+    assert.equal({ 2, "list:-1", false }, { vim.wo.conceallevel, vim.wo.breakindentopt, vim.wo.number })
     assert.equal("T1", ask.shown) -- the thread covering line 27
     -- a new anchor: line 28 only, typed question
     vim.api.nvim_set_current_win(dv.center_win(st))

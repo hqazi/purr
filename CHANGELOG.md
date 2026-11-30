@@ -14,6 +14,12 @@ follow [Semantic Versioning](https://semver.org/).
 - Long lines in the Purr panel wrap.
 - `:Purr` opened from a start screen (LazyVim's dashboard, alpha,
   mini.starter) shows the code in its window instead of a split beside it.
+- The chat reads like a chat: coloured `You` / `Claude` headers instead of
+  raw `##`, the code under discussion under the title, a spinner with the
+  current tool while Claude answers, a hint on the empty input line, and
+  markdown markup concealed (code spans and sketches highlighted). Each
+  answer's usage is a short `8.5k tokens · $0.012` on its header; the full
+  breakdown is still in the notification.
 
 ## [0.1.0] - 2026-11-27
 
