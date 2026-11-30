@@ -51,8 +51,8 @@ buffers.
 
 Review order is file order (the directory tree); with a guide `files[]`
 order; with guide `sections`, next/prev step through the sections' hunks in
-reading order, the section's number, title, why and check shown above the
-hunk. The echo line reads `purr 3/9 · path · M +42 −7 · ✓`
+reading order, the section's number, title, why and check shown in a box
+above the hunk (collapse it with <leader>rh on the hunk's first line). The echo line reads `purr 3/9 · path · M +42 −7 · ✓`
 (`purr §2 4/10 …` in sections).
 
 Keys, buffer-local on changed files while the session is open
@@ -157,8 +157,8 @@ and x dismisses it; a asks Claude about it; q closes.
 :Purr panel [files|overview|chat]   Show that view, or show / hide the panel.
 :Purr diff       Open or focus the diff tab at the current file and line.
 :Purr collapse[!]                                             *:Purr-collapse*
-    Collapse the comment and finding boxes on the line to one line each,
-    or expand them when they are collapsed; ! does it for every box.
+    Collapse the comment, finding and guide section boxes on the line to one
+    line each, or expand them when they are collapsed; ! does it for every box.
     Both views share it; it lasts for the session.
 :Purr comments   The open comments in the quickfix list.
 :Purr submit     Post the review to GitHub (PR targets): edit the body,

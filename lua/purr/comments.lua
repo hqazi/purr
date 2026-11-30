@@ -207,20 +207,57 @@ function M.summary_lines(e, width)
   return out
 end
 
---- Collapsed boxes live on the session (not saved): { ["c:<id>"|"f:<id>"] = true }.
-local function fold_key(item, finding) return (finding and "f:" or "c:") .. item.id end
-
-function M.is_collapsed(session, item, finding)
-  return (session.collapsed or {})[fold_key(item, finding)] == true
+--- The virtual lines of guide section `sec`'s box (above its hunk in a real
+--- file), shaped like a finding box: "§ n · tier · tags" on the top border,
+--- the title, the why bullets and the check inside. `collapsed`: one line,
+--- "▸ § n · tier  title".
+function M.section_box(sec, width, collapsed)
+  local indent = { " ", "Normal" }
+  local function pad(s, w) return s .. (" "):rep(math.max(0, w - vim.fn.strdisplaywidth(s))) end
+  local head = table.concat(vim.list_extend({ "§ " .. (sec.n or sec.id), sec.tier }, sec.tags or {}), " · ")
+  if collapsed then
+    return folded(table.concat({ "§ " .. (sec.n or sec.id), sec.tier }, " · "), "PurrSectionTitle", sec.title, width)
+  end
+  local inner = width - 4
+  local border = "PurrSectionBorder"
+  local title = " " .. head .. " "
+  if vim.fn.strdisplaywidth(title) > width - 4 then title = vim.fn.strcharpart(title, 0, width - 6) .. "… " end
+  local fill = width - 3 - vim.fn.strdisplaywidth(title)
+  local out = { { indent, { "╭─", border }, { title, "PurrSectionTitle" }, { ("─"):rep(math.max(fill, 1)), border },
+    { "╮", border } } }
+  local function row(text, group)
+    table.insert(out, { indent, { "│ ", border }, { pad(text, inner), group }, { " │", border } })
+  end
+  for _, l in ipairs(M.wrap(sec.title, inner)) do row(l, "PurrFindingTitle") end
+  for _, w in ipairs(sec.why or {}) do
+    for k, l in ipairs(M.wrap(w, inner - 2)) do row((k == 1 and "• " or "  ") .. l, "PurrSectionWhy") end
+  end
+  if sec.check then
+    for k, l in ipairs(M.wrap(sec.check, inner - 2)) do row((k == 1 and "? " or "  ") .. l, "PurrSectionCheck") end
+  end
+  table.insert(out, { indent, { "╰" .. ("─"):rep(width - 2) .. "╯", border } })
+  return out
 end
 
---- Collapse the boxes of `comments` and `findings`; expand them when they
---- are all collapsed already. Returns true when they end up collapsed.
-function M.set_collapsed(session, comments, findings)
+--- Collapsed boxes live on the session (not saved):
+--- { ["c:<id>"|"f:<id>"|"s:<id>"] = true }. `kind`: nil a comment, true (or
+--- "f") a finding, "s" a guide section.
+local function fold_key(item, kind)
+  return (kind == "s" and "s:" or kind and "f:" or "c:") .. item.id
+end
+
+function M.is_collapsed(session, item, kind)
+  return (session.collapsed or {})[fold_key(item, kind)] == true
+end
+
+--- Collapse the boxes of `comments`, `findings` and guide `sections`; expand
+--- them when they are all collapsed already. Returns true when they end up collapsed.
+function M.set_collapsed(session, comments, findings, sections)
   session.collapsed = session.collapsed or {}
   local keys = {}
   for _, c in ipairs(comments) do table.insert(keys, fold_key(c)) end
   for _, f in ipairs(findings) do table.insert(keys, fold_key(f, true)) end
+  for _, x in ipairs(sections or {}) do table.insert(keys, fold_key(x, "s")) end
   local all = #keys > 0
   for _, k in ipairs(keys) do all = all and session.collapsed[k] == true end
   for _, k in ipairs(keys) do session.collapsed[k] = (not all) or nil end
@@ -255,6 +292,8 @@ function M.set_hl()
   set("PurrGuideBar", "DiagnosticInfo")
   set("PurrGuideSummary", "Comment")
   set("PurrGuideCheck", "DiagnosticInfo")
+  set("PurrSectionBorder", "DiagnosticInfo")
+  set("PurrSectionTitle", "Title")
 end
 
 --- The diff buffer line comment `c` shows under, or nil.
@@ -637,15 +676,17 @@ function M.redraw(session)
   require("purr.overlay").refresh()
 end
 
---- Collapse (or expand) `comments` and `findings`; with `all`, every box of
---- the session instead. Notifies when there is nothing to collapse.
-function M.collapse(session, comments, findings, all)
+--- Collapse (or expand) `comments`, `findings` and guide `sections`; with
+--- `all`, every box of the session instead. Notifies when there is nothing to collapse.
+function M.collapse(session, comments, findings, all, sections)
+  sections = sections or {}
   if all then
     comments = session.review and session.review.comments or {}
     findings = session.guide and session.guide.findings or {}
+    sections = session.sections or {}
   end
-  if #comments + #findings == 0 then return notify(all and "no comments" or "no comment or finding on this line") end
-  M.set_collapsed(session, comments, findings)
+  if #comments + #findings + #sections == 0 then return notify(all and "no comments" or "no comment or finding on this line") end
+  M.set_collapsed(session, comments, findings, sections)
   M.redraw(session)
 end
 

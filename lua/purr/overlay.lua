@@ -267,12 +267,16 @@ function M.comments_at(buf, l)
   return out
 end
 
---- Re-mark every loaded buffer of a changed file.
+local section_header -- below, with the guide sections
+
+--- Re-mark every loaded buffer of a changed file (and the section box).
 function M.refresh()
   if not M.state then return end
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(b) then M.mark(b) end
   end
+  local h = M.state.header
+  if h and vim.api.nvim_buf_is_valid(h.buf) then section_header(M.state.session, h.p, h.buf) end
 end
 
 --- :Purr overlay: the overlay on / off for all buffers (the file keys stay).
@@ -294,8 +298,18 @@ local function eligible(w)
   return vim.bo[b].buftype == "" or vim.b[b].purr_file ~= nil
 end
 
+--- A window showing a start screen (LazyVim's snacks dashboard, alpha,
+--- mini.starter, dashboard-nvim): the code can replace it.
+local function start_screen(w)
+  if vim.api.nvim_win_get_config(w).relative ~= "" or require("purr.panel").is_panel(w) then return false end
+  if vim.wo[w].winfixbuf then return false end
+  local ft = vim.bo[vim.api.nvim_win_get_buf(w)].filetype
+  return ft == "alpha" or ft:match("dashboard") ~= nil or ft:match("starter") ~= nil
+end
+
 --- The code window: the current one if it shows code, else the last one that
---- did, else the widest other window (never the panel or an explorer).
+--- did, else the widest other window, else a start screen (never the panel or
+--- an explorer); a new split only when there is none.
 function M.code_win()
   local st = M.state
   local cur = vim.api.nvim_get_current_win()
@@ -306,6 +320,11 @@ function M.code_win()
   local best, bw
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if eligible(w) and (not bw or vim.api.nvim_win_get_width(w) > bw) then best, bw = w, vim.api.nvim_win_get_width(w) end
+  end
+  if not best then
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if not best and start_screen(w) then best = w end
+    end
   end
   if not best then
     local panel = require("purr.panel").win()
@@ -376,23 +395,31 @@ function M.hunk_line(f, j)
   return math.max(h.head.start, 1)
 end
 
---- Show section `k`'s header (n. title, tier, why, check) as virtual lines
---- above the hunk of step `p` in the current buffer; clears the last one.
-local function section_header(s, p)
+--- Show the section box of step `p` (n. title, tier, why, check) as virtual
+--- lines above its hunk in buffer `buf`, collapsed when the user folded it;
+--- clears the last one. `scroll`: put the box at the top of the window.
+function section_header(s, p, buf, scroll)
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(b) then vim.api.nvim_buf_clear_namespace(b, M.section_ns, 0, -1) end
   end
+  M.state.header = { buf = buf, p = p }
+  if not M.state.on then return end
   local sec = s.sections[p.section]
-  local dv = require("purr.diffview")
-  dv.set_highlights()
-  local head = (sec.n and (sec.n .. ". ") or "") .. sec.title
-  local virt = { { { "§ " .. head, "PurrSectionHeader" }, { "  " .. table.concat(vim.list_extend({ sec.tier }, sec.tags or {}), " · "), "PurrSectionTag" } } }
-  vim.list_extend(virt, dv.section_virt(sec, math.max(40, math.min(96, vim.api.nvim_win_get_width(0) - 8))))
+  require("purr.diffview").set_highlights()
+  cm().set_hl()
   local row = math.max(M.hunk_line(s.files[p.file], p.hunk) - 1, 0)
-  pcall(vim.api.nvim_buf_set_extmark, 0, M.section_ns, row, 0, { virt_lines = virt, virt_lines_above = true })
-  -- the header at the top of the window, the hunk under it (virtual lines
+  M.state.header.row = row
+  local virt = cm().section_box(sec, box_width(buf), cm().is_collapsed(s, sec, "s"))
+  pcall(vim.api.nvim_buf_set_extmark, buf, M.section_ns, row, 0, { virt_lines = virt, virt_lines_above = true })
+  -- the box at the top of the window, the hunk under it (virtual lines
   -- above line 1 only show with topfill)
-  vim.fn.winrestview({ topline = row + 1, topfill = 999 })
+  if scroll then vim.fn.winrestview({ topline = row + 1, topfill = 999 }) end
+end
+
+--- The guide section whose box sits above line `l` (1-based) of `buf`, or nil.
+local function section_at(buf, l)
+  local h = M.state and M.state.header
+  if h and h.buf == buf and h.row == l - 1 then return M.state.session.sections[h.p.section] end
 end
 
 --- Open step `k` of guide.steps(s.sections): its file at the hunk, with the
@@ -404,7 +431,7 @@ function M.open_step(k)
   local p = steps[k]
   M.open_file(p.file, M.hunk_line(s.files[p.file], p.hunk), true)
   st.step = k
-  section_header(s, p)
+  section_header(s, p, vim.api.nvim_get_current_buf(), true)
   local sec = s.sections[p.section]
   M.last_echo = ("purr §%s %d/%d · %s"):format(sec.n or sec.id, k, #steps, M.echo_line(s, p.file):gsub("^purr %d+/%d+ · ", ""))
   if #vim.api.nvim_list_uis() > 0 then vim.api.nvim_echo({ { M.last_echo } }, false, {}) end
@@ -543,10 +570,11 @@ end
 --- <leader>rh / <leader>rH in a real buffer: collapse or expand the boxes at
 --- the line, or all of them.
 function M.collapse(all)
-  local list = M.comments_at(vim.api.nvim_get_current_buf(), vim.api.nvim_win_get_cursor(0)[1])
+  local buf, l = vim.api.nvim_get_current_buf(), vim.api.nvim_win_get_cursor(0)[1]
+  local list = M.comments_at(buf, l)
   local comments = vim.tbl_filter(function(c) return not is_finding[c] end, list)
   local findings = vim.tbl_filter(function(c) return is_finding[c] end, list)
-  cm().collapse(M.state.session, comments, findings, all)
+  cm().collapse(M.state.session, comments, findings, all, { section_at(buf, l) })
 end
 
 --- ]n / [n in a real buffer.

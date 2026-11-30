@@ -138,7 +138,7 @@ has a `:Purr` subcommand that works from any window:
 | `<leader>rd` | overlay on / off | `:Purr overlay` |
 | `<leader>rc` / `<leader>rC` | comment on the line or selection / on the file | `:[range]Purr comment[!]` |
 | `<CR>` | on a comment or finding box: open its float | |
-| `<leader>rh` / `<leader>rH` | collapse / expand the boxes on the line / all boxes | `:Purr collapse[!]` |
+| `<leader>rh` / `<leader>rH` | collapse / expand the boxes (comments, findings, guide sections) on the line / all boxes | `:Purr collapse[!]` |
 | `<leader>ra` / `<leader>rA` | ask Claude (`A`: the stronger model) | `:[range]Purr ask[!]` |
 | `]n` / `[n` | next / previous comment or finding | |
 | `<leader>ro` | the Overview in the panel | `:Purr overview` |

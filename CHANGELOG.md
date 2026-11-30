@@ -6,6 +6,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- In guide order, a section's title, why and check show in a box above its
+  hunk, like comment and finding boxes, and `<leader>rh` / `<leader>rH`
+  collapse it.
+- Long lines in the Purr panel wrap.
+- `:Purr` opened from a start screen (LazyVim's dashboard, alpha,
+  mini.starter) shows the code in its window instead of a split beside it.
+
 ## [0.1.0] - 2026-11-27
 
 First public release.
