@@ -1,6 +1,6 @@
 Under review: Branch feature/notebook-members against main
 
-Files changed:
+Files changed (whole diff: .purr/branch-feature-notebook-members/diff.patch):
 - app/authz.py (added, +11 -0)
 - app/generated/api_types.py (modified, +0 -2)
 - app/handlers/notebooks.py (modified, +7 -6)

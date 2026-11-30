@@ -37,7 +37,7 @@ Requires Neovim >= 0.10 and git; `gh` (logged in) for PRs and posting; the
 
 Data lives in `<top>/.purr/<key>/` (`changes`, `branch-<slug>`, `pr-<n>`),
 excluded from git: `target.json`, `review.json`, `comments.md`, `threads/`,
-and `guide.json` if a guide producer wrote one.
+`diff.patch` (the whole diff, for the chat agent), and `guide.json` if a guide producer wrote one.
 
 ==============================================================================
 2. Real files                                               *purr-real-files*

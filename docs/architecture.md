@@ -151,10 +151,12 @@ the review, the overlay off) closes it. `state.syncing` guards against the
 ## Chats
 
 `ask.lua` builds a short first prompt (guide summary and findings, the
-files changed, the selected lines and the diff hunks on them; the session
-has no shell, so this is the only diff it sees), runs `claude -p` with
+files changed, the selected lines and the diff hunks on them), runs `claude -p` with
 `--output-format stream-json`, parses the stream as it arrives and renders
-it into the panel's chat buffer. Follow-ups use `--resume <session id>`. The
+it into the panel's chat buffer. Follow-ups use `--resume <session id>`. The session has no shell, so
+before every question `ask.write_diff` writes the whole diff to
+`.purr/<key>/diff.patch` and the first prompt names it; the agent reads or
+greps it for anything outside the selection. The
 session is locked down: read and search tools only, user setting sources
 only, `--strict-mcp-config`, no slash commands, `--max-turns 8`. Threads are
 saved as `.purr/<key>/threads/T<n>.json` and marked with a sign on their

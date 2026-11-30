@@ -208,6 +208,12 @@ describe("git calls", function()
     assert.equal({ "new file.txt", "three.txt" }, vim.tbl_map(function(f) return f.path end, files))
     assert.equal({ "added", true, { "+new" } }, { files[1].status, files[1].untracked, files[1].hunks[1].lines })
     assert.equal({ " a", "-b", "+B", " c" }, files[2].hunks[1].lines)
+    -- the raw text (for the chat agent) has the same files, untracked included
+    local text = assert(git.diff_text(dir, "HEAD"))
+    local paths = vim.tbl_map(function(f) return f.path end, git.parse_diff(text))
+    table.sort(paths)
+    assert.equal({ "new file.txt", "three.txt" }, paths)
+    assert.falsy(text:find(".purr", 1, true))
     vim.fn.delete(dir .. "/new file.txt")
     vim.fn.delete(dir .. "/three.txt")
     assert.truthy(git.dirty(dir)) -- a deletion

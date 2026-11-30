@@ -41,6 +41,7 @@ time it runs, so the directory never shows in `git status`.
 | `review.json` | purr | viewed marks, comments, section marks, dismissed findings |
 | `comments.md` | purr | the open comments as markdown, rewritten on every change |
 | `threads/T<n>.json` | purr | chat threads |
+| `diff.patch` | purr | the whole diff (`git diff` base → head), rewritten when a chat question is sent, for the chat agent to read |
 | `guide.json` | guide producer | the guide; purr never writes it |
 
 `purr dir <target>` prints the directory without creating anything, so a

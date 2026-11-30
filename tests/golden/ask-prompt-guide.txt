@@ -10,7 +10,7 @@ Findings of the review on these lines:
   Suggestion: visible = [n for n in notebooks if authz.can_read(request.user, n, repo)]
     return NotebookList(items=[NotebookOut.from_row(n) for n in visible])
 
-Files changed:
+Files changed (whole diff: .purr/branch-feature-notebook-members/diff.patch):
 - app/handlers/notebooks.py (modified, +7 -6)
 - app/authz.py (added, +11 -0)
 - app/repo/notebooks.py (modified, +15 -0)

@@ -99,6 +99,9 @@ describe("ask (pure)", function()
       "@@ -1,2 +1,2 @@", " a", "-b", "+B", "```", "", "Question: q" }, "\n"), p)
     p = ask.prompt({ target = { kind = "worktree" }, anchor = a, selection = { "B", "c" }, hunks = {}, question = "q" })
     assert.truthy(p:find("The change does not touch these lines.", 1, true))
+    p = ask.prompt({ target = { kind = "worktree" }, files = files, diff_path = ".purr/changes/diff.patch", anchor = a,
+      selection = {}, question = "q" })
+    assert.truthy(p:find("\nFiles changed (whole diff: .purr/changes/diff.patch):\n", 1, true))
     local many = {}
     for i = 1, ask.MAX_FILES + 2 do many[i] = { path = "f" .. i, status = "added", added = 1, removed = 0 } end
     local l = ask.files_lines(many)
@@ -240,6 +243,11 @@ describe("chat in real files", function()
     assert.equal(vim.list_slice(ask.args({ model = "sonnet" }), 2), a)
     assert.equal(dir, vim.fn.resolve(vim.trim(read(stub_dir .. "/cwd.1"))))
     golden("ask-prompt.txt", stdin(1))
+    -- the whole diff, for the agent to read: what `git diff base head` prints
+    local want = vim.system({ "git", "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-M",
+      "--diff-algorithm=myers", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3",
+      purr.session.target.base, purr.session.target.head, "--" }, { cwd = dir, text = true }):wait().stdout
+    assert.equal(want, read(dir .. "/.purr/branch-feature-notebook-members/diff.patch") .. "\n")
     local l = chat()
     assert.equal({ "T1 · app/handlers/notebooks.py:26-29", "", "## You",
       "Why does search no longer filter?", "", "## Claude · sonnet" }, vim.list_slice(l, 1, 6))

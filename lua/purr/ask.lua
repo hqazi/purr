@@ -14,8 +14,8 @@ M.YOU, M.CLAUDE = "## You", "## Claude"
 M.RULES = table.concat({
   "You answer a code reviewer's questions about one part of a change under review.",
   "The change is checked out in the current directory; read files there when you need them.",
-  "You cannot run git: the prompt gives the files changed and the diff of the selected lines;",
-  "read the changed files for the rest.",
+  "You cannot run git: the prompt gives the files changed and the diff of the selected lines,",
+  "and names a file with the whole diff; read or grep it for the rest of the change.",
   "Answer about the selected code first. Cite file:line for what you rely on.",
   "Keep it short. Say plainly when something is a guess.",
   "When asked for a better way, give a short code sketch.",
@@ -93,9 +93,9 @@ end
 
 --- The first prompt of a thread: the guide's summary and the file's
 --- guide entry (else the target line), the findings and comments on the
---- anchored lines, the files changed, the anchor with its selected lines, the
+--- anchored lines, the files changed (and where the whole diff is), the anchor with its selected lines, the
 --- diff hunks on them, and the question. Nothing else. ctx = { target,
---- guide?, entry?, findings, comments, files?, anchor, selection (list),
+--- guide?, entry?, findings, comments, files?, diff_path?, anchor, selection (list),
 --- hunks? (from hunks_on), question }.
 function M.prompt(ctx)
   local out = {}
@@ -131,7 +131,7 @@ function M.prompt(ctx)
     add("")
   end
   if ctx.files and #ctx.files > 0 then
-    add("Files changed:")
+    add("Files changed" .. (ctx.diff_path and (" (whole diff: " .. ctx.diff_path .. ")") or "") .. ":")
     for _, l in ipairs(M.files_lines(ctx.files)) do add(l) end
     add("")
   end
@@ -751,14 +751,32 @@ function M.selection(a)
   return vim.list_slice(lines or {}, a.startLine, a.endLine)
 end
 
+--- Where the whole diff goes for the agent, relative to the checkout's top.
+function M.diff_rel(key) return ".purr/" .. key .. "/diff.patch" end
+
+--- Write the whole diff of the session's target to diff.patch, so the agent
+--- can read it (it has no shell). Rewritten on every question: the working
+--- tree may have changed. Returns true, or nil and an error.
+function M.write_diff(s)
+  local text, err = require("purr.git").diff_text(s.top, s.target.base, s.target.head)
+  if not text then return nil, err end
+  local path = s.top .. "/" .. M.diff_rel(s.target.key)
+  vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
+  if vim.fn.writefile(vim.split(text, "\n", { plain = true }), path, "b") ~= 0 then
+    return nil, "cannot write " .. path
+  end
+  return true
+end
+
 --- The first prompt for thread `t` with `question`.
-function M.first_prompt(t, question)
+function M.first_prompt(t, question, with_diff)
   local s = session()
   local g = s.guide
   local f = file_rec(t.anchor.file)
   local findings, comments = M.on_anchor(g, s.review and s.review.comments, t.anchor)
   return M.prompt({ target = s.target, guide = g, entry = g and f and require("purr.guide").entry(g, f),
-    findings = findings, comments = comments, files = s.files, anchor = t.anchor,
+    findings = findings, comments = comments, files = s.files,
+    diff_path = with_diff and M.diff_rel(s.target.key) or nil, anchor = t.anchor,
     selection = M.selection(t.anchor), hunks = M.hunks_on(f, t.anchor), question = question })
 end
 
@@ -776,7 +794,9 @@ function M.send(t, question, strong)
   if t.strong then strong, t.strong = true, nil end
   local model = strong and cfg.strong_model or cfg.model
   local fresh = not t.sessionId
-  local input = fresh and M.first_prompt(t, question) or question
+  local dok, derr = M.write_diff(s)
+  if not dok then notify("chat: the whole diff is not available: " .. tostring(derr), vim.log.levels.WARN) end
+  local input = fresh and M.first_prompt(t, question, dok) or question
   M.last_input = input
   table.insert(t.messages, { role = "user", text = question, at = now() })
   t.model = model

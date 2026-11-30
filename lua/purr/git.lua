@@ -161,11 +161,16 @@ function M.untracked(top)
   return vim.split(out, "\0", { trimempty = true })
 end
 
---- An untracked file as an added file (`git diff --no-index /dev/null f`).
-local function untracked_diff(top, path, context)
+--- `git diff --no-index /dev/null f` for an untracked file: the raw text.
+local function untracked_text(top, path, context)
   local args = diff_args(context)
   vim.list_extend(args, { "--no-index", "--", "/dev/null", path })
-  local out = M.run(args, top, { [1] = true })
+  return M.run(args, top, { [1] = true })
+end
+
+--- An untracked file as an added file.
+local function untracked_diff(top, path, context)
+  local out = untracked_text(top, path, context)
   if not out then return nil end
   local f = M.parse_diff(out)[1]
   if not f then return nil end
@@ -193,6 +198,21 @@ function M.diff(cwd, base, head, context)
   end
   table.sort(files, function(a, b) return a.path < b.path end)
   return files
+end
+
+--- The raw `git diff` text from `base` to `head` (as M.diff, untracked files
+--- included when there is no `head`), for the chat agent to read.
+function M.diff_text(cwd, base, head, context)
+  local args = diff_args(context)
+  vim.list_extend(args, { base, head, "--" })
+  local out, err = M.run(args, cwd)
+  if not out then return nil, err end
+  if head then return out end
+  local paths, uerr = M.untracked(cwd)
+  if not paths then return nil, uerr end
+  local parts = { out }
+  for _, p in ipairs(paths) do table.insert(parts, untracked_text(cwd, p, context) or "") end
+  return table.concat(parts)
 end
 
 --- Number of lines of `path` at `rev`, or nil if it does not exist there.
