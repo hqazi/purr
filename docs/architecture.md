@@ -150,7 +150,9 @@ the review, the overlay off) closes it. `state.syncing` guards against the
 
 ## Chats
 
-`ask.lua` builds a short first prompt, runs `claude -p` with
+`ask.lua` builds a short first prompt (guide summary and findings, the
+files changed, the selected lines and the diff hunks on them; the session
+has no shell, so this is the only diff it sees), runs `claude -p` with
 `--output-format stream-json`, parses the stream as it arrives and renders
 it into the panel's chat buffer. Follow-ups use `--resume <session id>`. The
 session is locked down: read and search tools only, user setting sources

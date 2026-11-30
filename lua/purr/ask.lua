@@ -14,6 +14,8 @@ M.YOU, M.CLAUDE = "## You", "## Claude"
 M.RULES = table.concat({
   "You answer a code reviewer's questions about one part of a change under review.",
   "The change is checked out in the current directory; read files there when you need them.",
+  "You cannot run git: the prompt gives the files changed and the diff of the selected lines;",
+  "read the changed files for the rest.",
   "Answer about the selected code first. Cite file:line for what you rely on.",
   "Keep it short. Say plainly when something is a guess.",
   "When asked for a better way, give a short code sketch.",
@@ -61,11 +63,40 @@ local function loc(x)
   return ("%s:%d%s%s"):format(x.file, x.line, x.endLine and ("-" .. x.endLine) or "", x.side == "base" and " (base)" or "")
 end
 
+--- The hunks of `file` (a parsed diff entry) that touch the anchored lines,
+--- on the anchor's side.
+function M.hunks_on(file, a)
+  local out = {}
+  for _, h in ipairs(file and file.hunks or {}) do
+    local r = h[a.side == "base" and "base" or "head"]
+    if r.start <= a.endLine and r.start + math.max(r.count, 1) - 1 >= a.startLine then table.insert(out, h) end
+  end
+  return out
+end
+
+M.MAX_FILES = 50
+
+--- One line per changed file: "- path (status, +a -r)", at most MAX_FILES.
+function M.files_lines(files)
+  local out = {}
+  for i, f in ipairs(files or {}) do
+    if i > M.MAX_FILES then
+      table.insert(out, ("- … and %d more"):format(#files - M.MAX_FILES))
+      break
+    end
+    local name = f.status == "renamed" and (f.old_path .. " → " .. f.path) or f.path
+    table.insert(out, ("- %s (%s%s)"):format(name, f.status,
+      f.binary and ", binary" or (", +%d -%d"):format(f.added, f.removed)))
+  end
+  return out
+end
+
 --- The first prompt of a thread: the guide's summary and the file's
 --- guide entry (else the target line), the findings and comments on the
---- anchored lines, the anchor with its selected lines, and the question.
---- Nothing else. ctx = { target, guide?, entry?, findings, comments, anchor,
---- selection (list), question }.
+--- anchored lines, the files changed, the anchor with its selected lines, the
+--- diff hunks on them, and the question. Nothing else. ctx = { target,
+--- guide?, entry?, findings, comments, files?, anchor, selection (list),
+--- hunks? (from hunks_on), question }.
 function M.prompt(ctx)
   local out = {}
   local function add(s) table.insert(out, s) end
@@ -99,6 +130,11 @@ function M.prompt(ctx)
     end
     add("")
   end
+  if ctx.files and #ctx.files > 0 then
+    add("Files changed:")
+    for _, l in ipairs(M.files_lines(ctx.files)) do add(l) end
+    add("")
+  end
   local head = "Selected code: " .. M.where(a)
   if a.side == "base" then
     head = head .. (" (old code, at %s; it is not in the checkout)"):format((ctx.target.base or ""):sub(1, 12))
@@ -109,6 +145,21 @@ function M.prompt(ctx)
   for i, l in ipairs(ctx.selection) do add(("%" .. width .. "d  %s"):format(a.startLine + i - 1, l)) end
   add("```")
   add("")
+  if ctx.hunks then
+    if #ctx.hunks == 0 then
+      add("The change does not touch these lines.")
+    else
+      add("The diff on these lines:")
+      add("```diff")
+      for _, h in ipairs(ctx.hunks) do
+        add(("@@ -%d,%d +%d,%d @@%s"):format(h.base.start, h.base.count, h.head.start, h.head.count,
+          (h.header or "") ~= "" and (" " .. h.header) or ""))
+        for _, l in ipairs(h.lines) do add(l) end
+      end
+      add("```")
+    end
+    add("")
+  end
   add("Question: " .. ctx.question)
   return table.concat(out, "\n")
 end
@@ -707,8 +758,8 @@ function M.first_prompt(t, question)
   local f = file_rec(t.anchor.file)
   local findings, comments = M.on_anchor(g, s.review and s.review.comments, t.anchor)
   return M.prompt({ target = s.target, guide = g, entry = g and f and require("purr.guide").entry(g, f),
-    findings = findings, comments = comments, anchor = t.anchor, selection = M.selection(t.anchor),
-    question = question })
+    findings = findings, comments = comments, files = s.files, anchor = t.anchor,
+    selection = M.selection(t.anchor), hunks = M.hunks_on(f, t.anchor), question = question })
 end
 
 --- Ask `question` in thread `t`: a fresh session for the first question, a

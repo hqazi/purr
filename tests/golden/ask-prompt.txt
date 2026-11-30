@@ -1,11 +1,61 @@
 Under review: Branch feature/notebook-members against main
 
+Files changed:
+- app/authz.py (added, +11 -0)
+- app/generated/api_types.py (modified, +0 -2)
+- app/handlers/notebooks.py (modified, +7 -6)
+- app/legacy_acl.py (deleted, +0 -8)
+- app/repo/notebooks.py (modified, +15 -0)
+- docs/api.md → docs/notebooks.md (renamed, +4 -4)
+- migrations/0007_notebook_members.sql (added, +13 -0)
+- tests/test_notebooks_authz.py (added, +33 -0)
+
 Selected code: app/handlers/notebooks.py:26-29
 ```
 26  @route("GET", "/notebooks/search")
 27  def search_notebooks(request, repo: NotebookRepo, q: str):
 28      notebooks = repo.search(team_id=request.team_id, text=q)
 29      return NotebookList(items=[NotebookOut.from_row(n) for n in notebooks])
+```
+
+The diff on these lines:
+```diff
+@@ -1,28 +1,29 @@
+ """HTTP handlers for notebooks."""
+ 
+-from app import legacy_acl
++from app import authz
+ from app.generated.api_types import NotebookList, NotebookOut
+-from app.http import NotFound, route
++from app.http import Forbidden, NotFound, route
+ from app.repo.notebooks import NotebookRepo
+ 
+ 
+ @route("GET", "/notebooks")
+ def list_notebooks(request, repo: NotebookRepo):
+     notebooks = repo.list_all(team_id=request.team_id)
+-    visible = [n for n in notebooks if legacy_acl.allowed(request.user, n)]
++    visible = [n for n in notebooks if authz.can_read(request.user, n, repo)]
+     return NotebookList(items=[NotebookOut.from_row(n) for n in visible])
+ 
+ 
+ @route("GET", "/notebooks/{notebook_id}")
+ def get_notebook(request, repo: NotebookRepo, notebook_id: int):
+     notebook = repo.get(notebook_id)
+-    if notebook is None or not legacy_acl.allowed(request.user, notebook):
++    if notebook is None:
+         raise NotFound("notebook")
++    if not authz.can_read(request.user, notebook, repo):
++        raise Forbidden("notebook")
+     return NotebookOut.from_row(notebook)
+ 
+ 
+ @route("GET", "/notebooks/search")
+ def search_notebooks(request, repo: NotebookRepo, q: str):
+     notebooks = repo.search(team_id=request.team_id, text=q)
+-    visible = [n for n in notebooks if legacy_acl.allowed(request.user, n)]
+-    return NotebookList(items=[NotebookOut.from_row(n) for n in visible])
++    return NotebookList(items=[NotebookOut.from_row(n) for n in notebooks])
 ```
 
 Question: Why does search no longer filter?

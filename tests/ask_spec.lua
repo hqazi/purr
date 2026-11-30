@@ -79,6 +79,32 @@ describe("ask (pure)", function()
       "- c1 issue at x.lua:4: on it", "", "Selected code: x.lua:3-4", "```", "3  x", "4  y", "```", "", "Question: q" }, "\n"), p)
   end)
 
+  it("puts the files changed and the diff hunks on the anchored lines in the prompt", function()
+    local f = { path = "x.lua", old_path = "x.lua", status = "modified", added = 1, removed = 1, hunks = {
+      { base = { start = 1, count = 2 }, head = { start = 1, count = 2 }, header = "", lines = { " a", "-b", "+B" } },
+      { base = { start = 20, count = 3 }, head = { start = 20, count = 1 }, header = "function f()",
+        lines = { " c", "-d", "-e" } } } }
+    local files = { f, { path = "y.lua", old_path = "old.lua", status = "renamed", added = 0, removed = 0, hunks = {} },
+      { path = "z.png", old_path = "z.png", status = "added", binary = true, added = 0, removed = 0, hunks = {} } }
+    local a = { file = "x.lua", startLine = 2, endLine = 3, side = "head" }
+    assert.equal({ f.hunks[1] }, ask.hunks_on(f, a))
+    assert.equal({ f.hunks[2] }, ask.hunks_on(f, { file = "x.lua", startLine = 22, endLine = 22, side = "base" }))
+    assert.equal({}, ask.hunks_on(f, { file = "x.lua", startLine = 10, endLine = 12, side = "head" }))
+    assert.equal({}, ask.hunks_on(nil, a))
+    local p = ask.prompt({ target = { kind = "worktree" }, files = files, anchor = a, selection = { "B", "c" },
+      hunks = ask.hunks_on(f, a), question = "q" })
+    assert.equal(table.concat({ "Under review: Uncommitted changes", "", "Files changed:",
+      "- x.lua (modified, +1 -1)", "- old.lua → y.lua (renamed, +0 -0)", "- z.png (added, binary)", "",
+      "Selected code: x.lua:2-3", "```", "2  B", "3  c", "```", "", "The diff on these lines:", "```diff",
+      "@@ -1,2 +1,2 @@", " a", "-b", "+B", "```", "", "Question: q" }, "\n"), p)
+    p = ask.prompt({ target = { kind = "worktree" }, anchor = a, selection = { "B", "c" }, hunks = {}, question = "q" })
+    assert.truthy(p:find("The change does not touch these lines.", 1, true))
+    local many = {}
+    for i = 1, ask.MAX_FILES + 2 do many[i] = { path = "f" .. i, status = "added", added = 1, removed = 0 } end
+    local l = ask.files_lines(many)
+    assert.equal({ ask.MAX_FILES + 1, "- … and 2 more" }, { #l, l[#l] })
+  end)
+
   it("formats usage for a header, the anchored code, and what to draw over a transcript", function()
     assert.equal("96 tokens", ask.usage_short({ input = 90, output = 6 }))
     assert.equal("8.5k tokens · $0.012", ask.usage_short({ input = 8412, output = 96, cost = 0.0123 }))
