@@ -279,6 +279,34 @@ describe("with the demo guide", function()
     vim.cmd("Purr prev")
     assert.equal(dir .. "/app/authz.py", name())
   end)
+
+  it("the panel's overview wraps the summary to the panel, and rewraps on resize", function()
+    vim.cmd("Purr panel overview")
+    local w = panel.win()
+    local function text_width() return vim.api.nvim_win_get_width(w) - vim.fn.getwininfo(w)[1].textoff end
+    local function summary()
+      local lines, out = panel_lines(), {}
+      local i = 1
+      while not lines[i]:find("^AI OVERVIEW") do i = i + 1 end
+      for k = i + 1, #lines do
+        if lines[k] == "" then break end
+        table.insert(out, lines[k])
+      end
+      return out
+    end
+    local function fits()
+      local s = summary()
+      assert.truthy(#s > 1, vim.inspect(s))
+      for _, l in ipairs(s) do assert.truthy(vim.fn.strdisplaywidth(l) <= text_width(), l) end
+      return #s
+    end
+    local narrow = fits()
+    vim.api.nvim_win_set_width(w, 70)
+    require("purr.overview").resized({ w }) -- headless: no redraw fires WinResized
+    local wide = fits()
+    assert.truthy(wide < narrow, ("%d < %d"):format(wide, narrow))
+    vim.api.nvim_win_set_width(w, 50)
+  end)
 end)
 
 describe(":Purr close", function()

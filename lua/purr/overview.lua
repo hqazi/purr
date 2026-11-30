@@ -27,12 +27,13 @@ local function viewed_count(m)
   return n, #m.files
 end
 
---- The overview's content for `st` (diffview state):
+--- The overview's content for `st` (diffview state), prose wrapped to fit
+--- `width` text columns (default 80):
 ---   { lines, right = text right-aligned on line 1, hls = { { line, s, e, group } },
 ---     md = { first, last } (0-based lines of the description, or nil), indent }
-function M.build(st)
+function M.build(st, width)
   local t, top = st.session.target, st.session.top
-  local o = { lines = {}, hls = {}, indent = 2 }
+  local o = { lines = {}, hls = {}, indent = 2, width = width or 80 }
   local function add(text, group)
     table.insert(o.lines, text)
     if group then table.insert(o.hls, { #o.lines - 1, 0, #text, group }) end
@@ -114,7 +115,10 @@ function M.ai(st, o, add)
   local function dim(s, e) table.insert(o.hls, { #o.lines - 1, s, e, "PurrOverviewDim" }) end
   title("AI OVERVIEW" .. (g.by and ("  by " .. g.by) or ""))
   if g.by then dim(#"AI OVERVIEW", #o.lines[#o.lines]) end
-  for _, l in ipairs(wrap(g.summary, 76)) do add("  " .. l) end
+  -- prose wraps to the window (at most 76 columns), not Neovim's soft wrap,
+  -- which would break a pre-wrapped line again in a narrow window
+  local function fit(indent) return math.max(20, math.min(78, o.width) - indent) end
+  for _, l in ipairs(wrap(g.summary, fit(2))) do add("  " .. l) end
   if g.diagram then
     add("")
     for _, l in ipairs(vim.split(g.diagram, "\n", { plain = true })) do add("  " .. l, "PurrOverviewDiagram") end
@@ -123,7 +127,7 @@ function M.ai(st, o, add)
   if g.decisions and #g.decisions > 0 then
     title("DECISIONS FOR YOU")
     for _, d in ipairs(g.decisions) do
-      for k, l in ipairs(wrap(d, 74)) do add((k == 1 and "  - " or "    ") .. l) end
+      for k, l in ipairs(wrap(d, fit(4))) do add((k == 1 and "  - " or "    ") .. l) end
     end
     add("")
   end
@@ -264,11 +268,18 @@ local function set_hl()
   set("PurrOverviewDiagram", "Special")
 end
 
+--- Overview buffers drawn so far: { [buf] = st }, to redraw on resize.
+local shown = setmetatable({}, { __mode = "v" })
+
 --- Draw the overview into its buffer.
 function M.render(st)
   require("purr.comments").set_hl()
   local ov = st.overview
-  local o = M.build(st)
+  local w = st.tab and dv().center_win(st) or vim.fn.bufwinid(ov.buf) -- the panel has no tab
+  local rw = w and w > 0 and vim.api.nvim_win_get_buf(w) == ov.buf and w or nil
+  ov.width = rw and vim.api.nvim_win_get_width(rw) - ((vim.fn.getwininfo(rw)[1] or {}).textoff or 0) or nil
+  shown[ov.buf] = st
+  local o = M.build(st, ov.width)
   ov.content = o
   vim.bo[ov.buf].modifiable = true
   vim.api.nvim_buf_set_lines(ov.buf, 0, -1, false, o.lines)
@@ -277,8 +288,6 @@ function M.render(st)
   for _, h in ipairs(o.hls) do
     vim.api.nvim_buf_set_extmark(ov.buf, ns, h[1], h[2], { end_col = h[3], hl_group = h[4] })
   end
-  local w = st.tab and dv().center_win(st) or vim.fn.bufwinid(ov.buf) -- the panel has no tab
-  local rw = w and w > 0 and vim.api.nvim_win_get_buf(w) == ov.buf and w or nil
   if o.right then right(ov.buf, rw, 0, o.right) end
   for l, text in pairs(o.rights or {}) do right(ov.buf, rw, l, text) end
   if o.md then markdown(ov.buf, o.md[1], o.md[2], o.indent) end
@@ -375,6 +384,23 @@ function M.shown(st)
   local w = dv().center_win(st)
   return st.overview and w and vim.api.nvim_win_get_buf(w) == st.overview.buf or false
 end
+
+--- Windows `wins` were resized: rewrap the overviews whose text width changed.
+function M.resized(wins)
+  for _, w in ipairs(wins) do
+    local b = vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_buf(w)
+    local st = b and shown[b]
+    if st and st.overview and st.overview.buf == b then
+      local info = vim.fn.getwininfo(w)[1] or {}
+      if vim.api.nvim_win_get_width(w) - (info.textoff or 0) ~= st.overview.width then M.render(st) end
+    end
+  end
+end
+
+vim.api.nvim_create_autocmd("WinResized", {
+  group = vim.api.nvim_create_augroup("purr.overview.resize", {}),
+  callback = function() M.resized(vim.v.event.windows or {}) end,
+})
 
 vim.api.nvim_create_autocmd("ColorScheme", {
   group = vim.api.nvim_create_augroup("purr.overview.hl", {}),
