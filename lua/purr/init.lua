@@ -11,19 +11,20 @@ M.defaults = {
   -- virtual lines) or "side_by_side" (the base version in a window on the
   -- left). :Purr layout switches during a session.
   layout = "inline",
-  -- Keys on buffers of changed files while a session is active.
+  -- Keys on buffers of changed files while a session is active (buffer-local:
+  -- they shadow your own mappings there until :Purr close).
   file_keys = {
-    next = "<leader>rn", prev = "<leader>rp", viewed = "<leader>rv", overlay = "<leader>rd",
-    layout = "<leader>rs", comment = "<leader>rc", comment_file = "<leader>rC", ask = "<leader>ra",
-    ask_strong = "<leader>rA", overview = "<leader>ro", panel = "<leader>r<Tab>",
-    collapse = "<leader>rh", collapse_all = "<leader>rH",
-    next_comment = "]n", prev_comment = "[n",
+    next_hunk = "]]", prev_hunk = "[[", next_comment = "]n", prev_comment = "[n",
+    next = "<localleader>n", prev = "<localleader>p", viewed = "<localleader>v", overlay = "<localleader>d",
+    layout = "<localleader>s", comment = "<localleader>c", comment_file = "<localleader>C",
+    ask = "<localleader>a", ask_strong = "<localleader>A", overview = "<localleader>o",
+    panel = "<localleader><Tab>", collapse = "<localleader>h", collapse_all = "<localleader>H",
   },
   -- Keys in the chat.
   keys = { cancel = "<C-c>" },
   -- Width of the Purr panel.
   panel_width = 70,
-  -- Chats: the cheap model, the stronger one (<leader>rA, :Purr ask!), the CLI.
+  -- Chats: the cheap model, the stronger one (<localleader>A, :Purr ask!), the CLI.
   model = "sonnet",
   strong_model = "opus",
   claude = "claude",

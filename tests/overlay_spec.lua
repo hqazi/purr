@@ -18,6 +18,16 @@ describe("pure", function()
     local tail = { hunks = { { base = { start = 1, count = 2 }, head = { start = 1, count = 1 }, lines = { " a", "-b" } } } }
     assert.equal({ 0, false }, { ov.marks(tail, "head", 1).blocks[1].row, ov.marks(tail, "head", 1).blocks[1].above })
   end)
+  it("changes: runs of removed and added lines; change_lines and change_marks from them", function()
+    assert.equal({ { base = 2, head = 2, removed = 1, added = 1 }, { base = 4, head = 4, removed = 2, added = 0 },
+      { base = 7, head = 5, removed = 0, added = 1 } }, ov.changes(f))
+    assert.equal({ { 2, 4, 5 }, { 2, 4, 7 } }, { ov.change_lines(f, "head"), ov.change_lines(f, "base") })
+    -- B replaces b (changed), g is new (added), d and e are gone: a sign on c
+    assert.equal({ tint = { [1] = "PurrChanged", [4] = "PurrAdded" }, deleted = { [2] = true } }, ov.change_marks(f, "head", 5))
+    assert.equal(ov.marks(f, "base", 6).tint, ov.change_marks(f, "base", 6).tint)
+    local top = { hunks = { { base = { start = 1, count = 1 }, head = { start = 0, count = 0 }, lines = { "-a" } } } }
+    assert.equal({ { 1 }, { [0] = true } }, { ov.change_lines(top, "head"), ov.change_marks(top, "head", 3).deleted })
+  end)
   it("base_to_head maps through the hunks", function()
     assert.equal(3, ov.base_to_head(f, 3))
     assert.equal(4, ov.base_to_head(f, 6))
@@ -129,11 +139,32 @@ describe("real files", function()
     vim.api.nvim_set_current_buf(nb)
   end)
 
-  it(":Purr overlay clears and restores the extmarks, keys stay", function()
+  it(":Purr overlay off keeps only where lines changed; on again restores the rest; keys stay", function()
     vim.cmd("Purr overlay")
-    assert.equal({ 0, true }, { #marks(), has_key(buf(), "next") })
+    assert.equal({}, virt_at(0, 2), "no removed lines")
+    assert.equal({ 20, 21 }, tinted(0, "PurrAdded"))
+    assert.equal({ 2, 4, 11, 18, 28 }, tinted(0, "PurrChanged"))
+    assert.equal(true, has_key(buf(), "next"))
     vim.cmd("Purr overlay")
     assert.equal(7, #tinted(0, "PurrAdded"))
+    assert.equal({}, tinted(0, "PurrChanged"))
+  end)
+
+  it("]] / [[ step through the changes, then on to the next / previous file", function()
+    vim.api.nvim_win_set_cursor(0, { 1, 0 })
+    local seen = {}
+    for _ = 1, 5 do
+      ov.key_actions.next_hunk()
+      table.insert(seen, vim.api.nvim_win_get_cursor(0)[1])
+    end
+    assert.equal({ 3, 5, 12, 19, 21 }, seen)
+    ov.key_actions.prev_hunk()
+    assert.equal(19, vim.api.nvim_win_get_cursor(0)[1])
+    vim.api.nvim_win_set_cursor(0, { 29, 0 })
+    ov.key_actions.next_hunk()
+    assert.equal({ "app/legacy_acl.py", 1 }, { vim.b.purr_file, vim.api.nvim_win_get_cursor(0)[1] })
+    ov.key_actions.prev_hunk()
+    assert.equal({ dir .. "/app/handlers/notebooks.py", 29 }, { name(), vim.api.nvim_win_get_cursor(0)[1] })
   end)
 
   it("comments: head side on a real line, base side on a removed line", function()
@@ -167,12 +198,21 @@ describe("real files", function()
     assert.matches("A third one", virt_at(0, 11)[2])
   end)
 
-  it(":Purr collapse folds the boxes on the line, ! all of them", function()
+  it(":Purr collapse folds the box nearest the cursor, ! all of them", function()
     vim.api.nvim_win_set_cursor(0, { 20, 0 })
     vim.cmd("Purr collapse")
     local v = virt_at(0, 19)
     assert.equal(1, #v)
     assert.matches("^▸ c1 · note  Check", v[1])
+    -- on the line under the box: still that box
+    vim.api.nvim_win_set_cursor(0, { 21, 0 })
+    vim.cmd("Purr collapse")
+    assert.truthy(#virt_at(0, 19) > 1, "expanded again")
+    vim.cmd("Purr collapse")
+    assert.equal(1, #virt_at(0, 19))
+    -- a removed block's box above the line
+    vim.api.nvim_win_set_cursor(0, { 19, 0 })
+    assert.equal("c2", ov.box_near(0, 19).item.id)
     local function box_at(row)
       for _, t in ipairs(virt_at(0, row)) do
         if t:find("c3", 1, true) then return t end
@@ -392,11 +432,17 @@ describe("with the demo guide", function()
 end)
 
 describe(":Purr close", function()
-  it("removes overlays, keys and the panel", function()
+  it("removes overlays, keys and the panel; a buffer's own mappings come back", function()
+    -- a filetype's ]] on a changed file, there before purr's keys
+    local t = vim.fn.bufadd(dir .. "/tests/test_notebooks_authz.py")
+    vim.api.nvim_buf_set_keymap(t, "n", "]]", "", { desc = "next class" })
+    vim.fn.bufload(t)
+    assert.equal("purr: next hunk", vim.api.nvim_buf_call(t, function() return vim.fn.maparg("]]", "n", false, true) end).desc)
     vim.api.nvim_set_current_win(code)
     local b = buf()
     vim.cmd("Purr close")
     assert.equal({ 0, false, nil, nil }, { #marks(b), has_key(b, "next"), panel.win(), purr.session })
+    assert.equal("next class", vim.api.nvim_buf_call(t, function() return vim.fn.maparg("]]", "n", false, true) end).desc)
   end)
 end)
 

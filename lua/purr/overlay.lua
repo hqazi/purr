@@ -80,6 +80,58 @@ function M.marks(f, side, line_count)
   return out
 end
 
+--- The changes of parsed file `f`: each run of removed and added lines,
+--- { base = first base line, head = first head line, removed = n, added = n }.
+--- A run with no lines on a side starts at the line after it on that side.
+function M.changes(f)
+  local out = {}
+  for _, h in ipairs(f.hunks) do
+    local old, new = h.base.count == 0 and h.base.start + 1 or h.base.start,
+      h.head.count == 0 and h.head.start + 1 or h.head.start
+    local run
+    for _, line in ipairs(h.lines) do
+      local c = line:sub(1, 1)
+      if c == "-" or c == "+" then
+        if not run then
+          run = { base = old, head = new, removed = 0, added = 0 }
+          table.insert(out, run)
+        end
+        if c == "-" then run.removed, old = run.removed + 1, old + 1 else run.added, new = run.added + 1, new + 1 end
+      elseif c ~= "\\" then
+        run, old, new = nil, old + 1, new + 1
+      end
+    end
+  end
+  return out
+end
+
+--- The lines `]]` / `[[` stop at on `side` of `f`: the first line of every
+--- change (on the head side, the line after a removal), 1-based, sorted.
+function M.change_lines(f, side)
+  local out, seen = {}, {}
+  for _, r in ipairs(M.changes(f)) do
+    local l = math.max(side == "base" and r.base or r.head, 1)
+    if not seen[l] then seen[l] = true; table.insert(out, l) end
+  end
+  table.sort(out)
+  return out
+end
+
+--- With the overlay off, only where things changed on `side` of `f`: added
+--- lines PurrAdded, lines that replace removed ones PurrChanged, and a sign
+--- on the line before a removal (`deleted`, 0-based rows). The base side
+--- tints its removed lines.
+function M.change_marks(f, side, line_count)
+  if side == "base" then return { tint = M.marks(f, "base", line_count).tint, deleted = {} } end
+  local out, last = { tint = {}, deleted = {} }, math.max(line_count - 1, 0)
+  for _, r in ipairs(M.changes(f)) do
+    local group = r.removed > 0 and "PurrChanged" or "PurrAdded"
+    for l = r.head, r.head + r.added - 1 do out.tint[l - 1] = group end
+    if r.added == 0 then out.deleted[math.min(math.max(r.head - 2, 0), last)] = true end
+  end
+  return out
+end
+
 --- The line of `f` on the other side for line `n` on `side` ("head" or
 --- "base"), through the hunks: the same line for context; for a line only on
 --- `side`, the other side's last line before it (at least 1).
@@ -237,13 +289,21 @@ function M.mark(buf)
   vim.api.nvim_buf_clear_namespace(buf, M.ns, 0, -1)
   M.map_keys(buf)
   vim.b[buf].purr_rows = nil
-  if not st.on then return M.pad() end
-  cm().set_hl()
   local f = st.session.files[i]
   local n = vim.api.nvim_buf_line_count(buf)
+  local function set(row, opts) pcall(vim.api.nvim_buf_set_extmark, buf, M.ns, row, 0, opts) end
+  if not st.on then
+    -- the diff hidden: only where lines changed
+    local ch = M.change_marks(f, side, n)
+    for row, group in pairs(ch.tint) do
+      if row <= n - 1 then set(row, { line_hl_group = group, priority = 10 }) end
+    end
+    for row in pairs(ch.deleted) do set(row, { sign_text = "▁", sign_hl_group = "PurrDeletedSign", priority = 10 }) end
+    return M.pad()
+  end
+  cm().set_hl()
   local marks = file_marks(f, side, n)
   local rows = place_comments(st, f, side, marks, n)
-  local function set(row, opts) pcall(vim.api.nvim_buf_set_extmark, buf, M.ns, row, 0, opts) end
   for row, group in pairs(marks.tint) do
     if row <= n - 1 then set(row, { line_hl_group = group, priority = 10 }) end
   end
@@ -284,22 +344,30 @@ function M.mark(buf)
   M.pad()
 end
 
---- The comments whose box sits at buffer line `l` (1-based) of `buf`.
-function M.comments_at(buf, l)
+--- The comments and findings whose boxes sit at buffer line `l` (1-based)
+--- of `buf`: { above = {…}, below = {…} }, each in drawing order (a removed
+--- block's boxes go with the block).
+local function boxes_at(buf, l)
+  local out = { above = {}, below = {} }
   local i, side = M.file_of(buf)
-  if not i then return {} end
+  if not (i and M.state.on) then return out end
   local st = M.state
   local f = st.session.files[i]
   local n = vim.api.nvim_buf_line_count(buf)
   local marks = file_marks(f, side, n)
   local rows = place_comments(st, f, side, marks, n)
-  local out = {}
-  local r = rows[l - 1]
-  if r then vim.list_extend(out, r.above); vim.list_extend(out, r.below) end
   for _, b in ipairs(marks.blocks) do
-    if b.row == l - 1 then vim.list_extend(out, b.comments or {}) end
+    if b.row == l - 1 then vim.list_extend(out[b.above and "above" or "below"], b.comments or {}) end
   end
+  local r = rows[l - 1]
+  if r then vim.list_extend(out.above, r.above); vim.list_extend(out.below, r.below) end
   return out
+end
+
+--- The comments whose box sits at buffer line `l` (1-based) of `buf`.
+function M.comments_at(buf, l)
+  local b = boxes_at(buf, l)
+  return vim.list_extend(b.above, b.below)
 end
 
 local section_header -- below, with the guide sections
@@ -670,6 +738,33 @@ function M.step(dir)
   M.open_file(nxt)
 end
 
+--- ]] / [[: the next / previous change in the file, then on into the next
+--- (previous) file in review order.
+function M.step_hunk(dir)
+  local st = M.state
+  local s = st.session
+  local i, side = M.file_of(vim.api.nvim_get_current_buf())
+  if i then
+    local l = vim.api.nvim_win_get_cursor(0)[1]
+    local lines = M.change_lines(s.files[i], side)
+    for k = dir > 0 and 1 or #lines, dir > 0 and #lines or 1, dir do
+      if (dir > 0 and lines[k] > l) or (dir < 0 and lines[k] < l) then
+        vim.cmd("normal! m'")
+        return pcall(vim.api.nvim_win_set_cursor, 0, { math.min(lines[k], vim.api.nvim_buf_line_count(0)), 0 })
+      end
+    end
+  end
+  local order, cur = M.order(s), i or M.current()
+  local pos = 0
+  for k, j in ipairs(order) do if j == cur then pos = k end end
+  if pos == 0 then pos = dir > 0 and 0 or #order + 1 end
+  local nxt = order[pos + dir]
+  if not nxt then return notify(dir > 0 and "last change in review order" or "first change in review order") end
+  local f = s.files[nxt]
+  local lines = M.change_lines(f, f.status == "deleted" and "base" or "head")
+  M.open_file(nxt, dir > 0 and lines[1] or lines[#lines])
+end
+
 --- :Purr viewed: toggle the current file viewed; marking it opens the next unviewed one.
 function M.viewed()
   local st = M.state
@@ -731,14 +826,32 @@ function M.enter()
   return true
 end
 
---- <leader>rh / <leader>rH in a real buffer: collapse or expand the boxes at
---- the line, or all of them.
+--- The box nearest line `l` of `buf`: the first one under the line, else
+--- the one right above it (the section box, a file comment, a removed
+--- block's), else the last one under the line before. { item, kind } or nil;
+--- `kind` as comments.is_collapsed takes it.
+function M.box_near(buf, l)
+  local function pick(x) return x and { item = x, kind = is_finding[x] or nil } end
+  local here = boxes_at(buf, l)
+  if here.below[1] then return pick(here.below[1]) end
+  local sec = section_at(buf, l)
+  if sec then return { item = sec, kind = "s" } end
+  if #here.above > 0 then return pick(here.above[#here.above]) end
+  if l > 1 then
+    local before = boxes_at(buf, l - 1).below
+    return pick(before[#before])
+  end
+end
+
+--- Collapse key: collapse or expand the box nearest the cursor (M.box_near);
+--- `all`: every box.
 function M.collapse(all)
-  local buf, l = vim.api.nvim_get_current_buf(), vim.api.nvim_win_get_cursor(0)[1]
-  local list = M.comments_at(buf, l)
-  local comments = vim.tbl_filter(function(c) return not is_finding[c] end, list)
-  local findings = vim.tbl_filter(function(c) return is_finding[c] end, list)
-  cm().collapse(M.state.session, comments, findings, all, { section_at(buf, l) })
+  local s = M.state.session
+  if all then return cm().collapse(s, {}, {}, true) end
+  local x = M.box_near(vim.api.nvim_get_current_buf(), vim.api.nvim_win_get_cursor(0)[1])
+  if not x then return notify("no comment, finding or section box here") end
+  cm().collapse(s, x.kind == nil and { x.item } or {}, x.kind == true and { x.item } or {}, false,
+    x.kind == "s" and { x.item } or {})
 end
 
 --- ]n / [n in a real buffer.
@@ -765,17 +878,29 @@ M.key_actions = {
   panel = function() require("purr.panel").toggle() end,
   collapse = function() M.collapse(false) end,
   collapse_all = function() M.collapse(true) end,
+  next_hunk = function() M.step_hunk(1) end,
+  prev_hunk = function() M.step_hunk(-1) end,
+  next_comment = function() M.step_comment(1) end,
+  prev_comment = function() M.step_comment(-1) end,
 }
+
+--- Buffer-local mappings the file keys replaced, by buffer: restored when
+--- the keys go (a filetype's own `]]`, say).
+local shadowed = {}
 
 --- Set the file keys on `buf` (once).
 function M.map_keys(buf)
   if vim.b[buf].purr_keys then return end
   vim.b[buf].purr_keys = true
+  shadowed[buf] = {}
   local fk = purr().config.file_keys
   local function map(mode, lhs, fn, desc)
-    if lhs and lhs ~= "" then vim.keymap.set(mode, lhs, fn, { buffer = buf, desc = "purr: " .. desc }) end
+    if not lhs or lhs == "" then return end
+    local old = vim.api.nvim_buf_call(buf, function() return vim.fn.maparg(lhs, mode, false, true) end)
+    if old.buffer == 1 then table.insert(shadowed[buf], { mode = mode, map = old }) end
+    vim.keymap.set(mode, lhs, fn, { buffer = buf, desc = "purr: " .. desc })
   end
-  for action, fn in pairs(M.key_actions) do map("n", fk[action], fn, action) end
+  for action, fn in pairs(M.key_actions) do map("n", fk[action], fn, action:gsub("_", " ")) end
   map("x", fk.comment, function()
     local a, b = vim.fn.line("v"), vim.fn.line(".")
     vim.cmd("normal! \27")
@@ -788,13 +913,11 @@ function M.map_keys(buf)
       require("purr.ask").ask({ range = 2, line1 = a, line2 = b, bang = x[2] })
     end, "ask Claude about the selection")
   end
-  map("n", fk.next_comment, function() M.step_comment(1) end, "next comment")
-  map("n", fk.prev_comment, function() M.step_comment(-1) end, "previous comment")
   -- not an expr mapping: those may not open windows (textlock)
-  vim.keymap.set("n", "<CR>", function()
+  map("n", "<CR>", function()
     if M.state and M.enter() then return end
     vim.cmd(("normal! %d\r"):format(vim.v.count1))
-  end, { buffer = buf, desc = "purr: comments on this line" })
+  end, "comments on this line")
 end
 
 local function unmap_keys(buf)
@@ -802,7 +925,11 @@ local function unmap_keys(buf)
   local fk = purr().config.file_keys
   for action in pairs(M.key_actions) do pcall(vim.keymap.del, "n", fk[action], { buffer = buf }) end
   for _, k in ipairs({ fk.comment, fk.ask, fk.ask_strong }) do pcall(vim.keymap.del, "x", k, { buffer = buf }) end
-  for _, k in ipairs({ fk.next_comment, fk.prev_comment, "<CR>" }) do pcall(vim.keymap.del, "n", k, { buffer = buf }) end
+  pcall(vim.keymap.del, "n", "<CR>", { buffer = buf })
+  for _, x in ipairs(shadowed[buf] or {}) do
+    vim.api.nvim_buf_call(buf, function() pcall(vim.fn.mapset, x.mode, false, x.map) end)
+  end
+  shadowed[buf] = nil
   vim.b[buf].purr_keys = nil
   vim.b[buf].purr_rows = nil
 end
@@ -893,6 +1020,10 @@ function M.set_highlights()
   local add, del = tint("DiffAdd", 0.3), tint("DiffDelete", 0.3)
   local add_text, del_text = tint("DiffAdd", 0.6), tint("DiffDelete", 0.6)
   set("PurrAdded", { bg = add }, "DiffAdd")
+  -- changed lines (the diff hidden): an orange from the warning colour
+  set("PurrChanged", { bg = tint("DiagnosticWarn", 0.4, true) }, "DiffChange")
+  local sign = hl("DiagnosticError").fg
+  set("PurrDeletedSign", { fg = sign }, "DiffDelete")
   set("PurrRemoved", { bg = del }, "DiffDelete")
   set("PurrAddedText", { bg = add_text }, "DiffText")
   set("PurrRemovedText", { bg = del_text }, "DiffText")

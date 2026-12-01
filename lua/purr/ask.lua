@@ -768,6 +768,12 @@ function M.write_diff(s)
   return true
 end
 
+--- The note before a follow-up in a thread whose first prompt did not name the diff.
+function M.diff_note(key)
+  return ("(The whole diff of the change is in %s; read or grep it for anything outside the selection.)")
+    :format(M.diff_rel(key))
+end
+
 --- The first prompt for thread `t` with `question`.
 function M.first_prompt(t, question, with_diff)
   local s = session()
@@ -797,6 +803,9 @@ function M.send(t, question, strong)
   local dok, derr = M.write_diff(s)
   if not dok then notify("chat: the whole diff is not available: " .. tostring(derr), vim.log.levels.WARN) end
   local input = fresh and M.first_prompt(t, question, dok) or question
+  -- a thread started before purr wrote the diff learns where it is now
+  if not fresh and dok and not t.diff then input = M.diff_note(s.target.key) .. "\n\n" .. question end
+  if dok then t.diff = true end
   M.last_input = input
   table.insert(t.messages, { role = "user", text = question, at = now() })
   t.model = model
@@ -911,7 +920,7 @@ function M.anchor_here(l1, l2)
   return { file = session().files[i].path, startLine = l1, endLine = l2, side = side }
 end
 
---- :[range]Purr ask[!] [question] (and a / A, <leader>ra / <leader>rA). In the
+--- :[range]Purr ask[!] [question] (and a / A, <localleader>a / <localleader>A). In the
 --- chat buffer: send the question as a follow-up.
 function M.ask(o, question)
   o = o or {}

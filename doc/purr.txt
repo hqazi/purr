@@ -47,7 +47,10 @@ Purr panel on the right. Any buffer of a changed file gets the overlay,
 however it was opened: added lines tinted, removed lines as virtual lines
 above where they were, comments and findings as boxes under their last line,
 the guide's summary of the file above its first line, a sign on lines with a
-chat. Removed files open as read-only `git show` buffers.
+chat. Removed files open as read-only `git show` buffers. With the diff off
+(|:Purr-overlay|) only the changed lines stay tinted: added lines green
+(`PurrAdded`), lines that replace removed ones orange (`PurrChanged`), and a
+red sign (`PurrDeletedSign`) on the line before removed ones.
 
                                                                 *purr-layout*
 Side by side (`setup({ layout = "side_by_side" })`, or |:Purr-layout| during
@@ -62,30 +65,34 @@ one.
 Review order is file order (the directory tree); with a guide `files[]`
 order; with guide `sections`, next/prev step through the sections' hunks in
 reading order, the section's number, title, why and check shown in a box
-above the hunk (collapse it with <leader>rh on the hunk's first line). The echo line reads `purr 3/9 · path · M +42 −7 · ✓`
+above the hunk (collapse it with <localleader>h on the hunk's first line). The echo line reads `purr 3/9 · path · M +42 −7 · ✓`
 (`purr §2 4/10 …` in sections).
 
-Keys, buffer-local on changed files while the session is open
-(`setup({ file_keys = … })` renames them):          *purr-file-keys*
+Keys, buffer-local on changed files while the session is open; they shadow
+your own mappings of the same keys there until `:Purr close`
+(`setup({ file_keys = … })` renames them, "" turns one off):  *purr-file-keys*
 
-  <leader>rn        next file (or section hunk) in review order   |:Purr-next|
-  <leader>rp        previous one                                  |:Purr-prev|
-  <leader>rv        toggle viewed (file, or section), open the next unviewed
-  <leader>rd        overlay on / off for all buffers
-  <leader>rs        inline / side by side                       |:Purr-layout|
-  <leader>rc        comment on the line, or the selection (visual)
-  <leader>rC        comment on the file
-  <CR>              on a line with a comment/finding box: open its float;
-                    elsewhere <CR> does what it did
-  <leader>rh        collapse the boxes on the line to one line each, or
-                    expand them again                        |:Purr-collapse|
-  <leader>rH        collapse all boxes (expand them when all are collapsed)
-  <leader>ra        ask Claude about the line or selection
-  <leader>rA        same, with the stronger model
+  ]]                next change in this file, then the next file's first
+  [[                previous change, then the previous file's last
   ]n                next comment or finding in this file
   [n                previous comment or finding in this file
-  <leader>ro        the Overview in the panel
-  <leader>r<Tab>    show / hide the Purr panel
+  <localleader>n    next file (or section hunk) in review order   |:Purr-next|
+  <localleader>p    previous one                                  |:Purr-prev|
+  <localleader>v    toggle viewed (file, or section), open the next unviewed
+  <localleader>d    the diff on / off for all buffers          |:Purr-overlay|
+  <localleader>s    inline / side by side                       |:Purr-layout|
+  <localleader>c    comment on the line, or the selection (visual)
+  <localleader>C    comment on the file
+  <CR>              on a line with a comment/finding box: open its float;
+                    elsewhere <CR> does what it did
+  <localleader>h    collapse the box nearest the cursor to one line, or
+                    expand it again: the box under the line, else the one
+                    above it                                |:Purr-collapse|
+  <localleader>H    collapse all boxes (expand them when all are collapsed)
+  <localleader>a    ask Claude about the line or selection
+  <localleader>A    same, with the stronger model
+  <localleader>o    the Overview in the panel
+  <localleader><Tab> show / hide the Purr panel
 
 A comment on a real line anchors to the head side; on a removed (virtual)
 line to the base side. When both are possible purr asks.
@@ -122,7 +129,9 @@ In the panel <Tab> cycles the views, q hides it, R refreshes. In the chat
 :Purr prev                                                        *:Purr-prev*
     Next / previous file (or section hunk) in review order, from any window.
 :Purr viewed     Toggle viewed, open the next unviewed file or section.
-:Purr overlay    Overlay on / off for all buffers.
+:Purr overlay                                                  *:Purr-overlay*
+    The diff on / off for all buffers. Off leaves only the changed lines
+    tinted (|purr-real-files|), no removed lines or boxes.
 :Purr layout [inline|side_by_side]                               *:Purr-layout*
     Switch between inline and side by side (|purr-layout|).
 :[range]Purr comment[!]   Comment on the line or range; ! on the file.
@@ -179,7 +188,7 @@ format is in `docs/agents.md` in the purr repository; check a guide with
 >lua
   require("purr").setup({
     layout = "inline",                     -- or "side_by_side"
-    file_keys = { next = "<leader>rn" },   -- rename the keys on changed files
+    file_keys = { next = "<leader>n" },    -- rename the keys on changed files
     keys = { cancel = "<C-c>" },           -- stop a chat answer
     panel_width = 70,
     model = "sonnet", strong_model = "opus", claude = "claude",

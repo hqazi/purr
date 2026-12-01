@@ -8,8 +8,17 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Shorter keys on changed files: `<localleader>` and a letter instead of
+  `<leader>r` and a letter (`<localleader>n`, `<localleader>c`, …).
+- `]]` / `[[` step through the changes, on into the next / previous file.
+- The collapse key (`<localleader>h`) folds only the box nearest the cursor.
+- With the diff off, changed lines stay tinted: green added, orange changed,
+  a red sign where lines were removed.
+- A chat follow-up in a thread started before purr wrote `diff.patch` tells
+  the agent where the whole diff is.
+
 - In guide order, a section's title, why and check show in a box above its
-  hunk, like comment and finding boxes, and `<leader>rh` / `<leader>rH`
+  hunk, like comment and finding boxes, and `<localleader>h` / `<localleader>H`
   collapse it.
 - Long lines in the Purr panel wrap.
 - `:Purr` opened from a start screen (LazyVim's dashboard, alpha,

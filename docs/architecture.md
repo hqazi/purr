@@ -113,7 +113,16 @@ whichever applies.
   `normal! <CR>`. It is not an expr mapping: those run under textlock and
   can't open windows.
 - **Keys** are buffer-local on changed files (`map_keys` on `BufWinEnter`),
-  removed from every buffer on `:Purr close`.
+  removed from every buffer on `:Purr close`. A buffer-local mapping they
+  shadow (a filetype's `]]`) is saved and put back then.
+- **The diff off** (`:Purr overlay`) keeps `overlay.change_marks` (pure):
+  added lines `PurrAdded`, lines in a run that also removes lines
+  `PurrChanged`, a sign before a pure removal. `]]` / `[[` stop at the first
+  line of each such run (`overlay.change_lines`), not at diff hunks, which
+  can hold several.
+- **Collapse** acts on one box, `overlay.box_near`: the first box under the
+  cursor line, else the section box or the box right above it, else the last
+  box under the line before (the cursor can't sit on a virtual line).
 - Removed files, and every file of a branch that isn't checked out, open
   as read-only `git show` buffers (`b:purr_file`, `b:purr_side`).
 - Next, previous and opening files from the panel always target the code
@@ -156,7 +165,9 @@ files changed, the selected lines and the diff hunks on them), runs `claude -p` 
 it into the panel's chat buffer. Follow-ups use `--resume <session id>`. The session has no shell, so
 before every question `ask.write_diff` writes the whole diff to
 `.purr/<key>/diff.patch` and the first prompt names it; the agent reads or
-greps it for anything outside the selection. The
+greps it for anything outside the selection. A thread whose first prompt
+didn't name it (`diff` unset on the thread) gets a one-line note before its
+next follow-up. The
 session is locked down: read and search tools only, user setting sources
 only, `--strict-mcp-config`, no slash commands, `--max-turns 8`. Threads are
 saved as `.purr/<key>/threads/T<n>.json` and marked with a sign on their

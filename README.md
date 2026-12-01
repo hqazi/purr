@@ -102,11 +102,12 @@ ln -s ~/.local/share/nvim/lazy/purr/bin/purr ~/.local/bin/purr
 `:Purr` opens the first changed file in review order with the overlay on,
 and the **Purr panel** on the right. Then:
 
-1. `<leader>rn` / `<leader>rp` step through the files (or through the
-   guide's sections).
-2. `<leader>rc` comments on the line or the selection; `<leader>rv` marks the
-   file viewed and opens the next unviewed one.
-3. `<leader>ra` asks Claude about the line; the answer streams into the
+1. `]]` / `[[` step through the changes, file after file;
+   `<localleader>n` / `<localleader>p` step through the files (or through
+   the guide's sections).
+2. `<localleader>c` comments on the line or the selection; `<localleader>v`
+   marks the file viewed and opens the next unviewed one.
+3. `<localleader>a` asks Claude about the line; the answer streams into the
    panel.
 4. `:Purr submit` posts the review to a PR, or an agent picks the comments
    up with `purr comments`.
@@ -128,22 +129,25 @@ PR description and your comments) or `chat`. `<Tab>` cycles the views, `q`
 hides the panel and `<CR>` opens the item under the cursor in the code
 window.
 
-Keys on changed files, buffer-local while a session is open. Each one also
-has a `:Purr` subcommand that works from any window:
+Keys on changed files, buffer-local while a session is open (they shadow
+your own mappings of the same keys there until `:Purr close`). Most are
+`<localleader>` and a letter (`\` by default, and in LazyVim). Many also
+have a `:Purr` subcommand that works from any window:
 
 | Key | Does | Command |
 |---|---|---|
-| `<leader>rn` / `<leader>rp` | next / previous file (or section hunk) in review order | `:Purr next` / `:Purr prev` |
-| `<leader>rv` | toggle viewed, open the next unviewed | `:Purr viewed` |
-| `<leader>rd` | overlay on / off | `:Purr overlay` |
-| `<leader>rs` | inline ↔ side by side | `:Purr layout [inline\|side_by_side]` |
-| `<leader>rc` / `<leader>rC` | comment on the line or selection / on the file | `:[range]Purr comment[!]` |
-| `<CR>` | on a comment or finding box: open its float | |
-| `<leader>rh` / `<leader>rH` | collapse / expand the boxes (comments, findings, guide sections) on the line / all boxes | `:Purr collapse[!]` |
-| `<leader>ra` / `<leader>rA` | ask Claude (`A`: the stronger model) | `:[range]Purr ask[!]` |
+| `]]` / `[[` | next / previous change, on into the next / previous file | |
 | `]n` / `[n` | next / previous comment or finding | |
-| `<leader>ro` | the Overview in the panel | `:Purr overview` |
-| `<leader>r<Tab>` | show / hide the panel | `:Purr panel [files\|overview\|chat]` |
+| `<localleader>n` / `<localleader>p` | next / previous file (or section hunk) in review order | `:Purr next` / `:Purr prev` |
+| `<localleader>v` | toggle viewed, open the next unviewed | `:Purr viewed` |
+| `<localleader>d` | the diff on / off (off: only changed lines tinted) | `:Purr overlay` |
+| `<localleader>s` | inline ↔ side by side | `:Purr layout [inline\|side_by_side]` |
+| `<localleader>c` / `<localleader>C` | comment on the line or selection / on the file | `:[range]Purr comment[!]` |
+| `<CR>` | on a comment or finding box: open its float | |
+| `<localleader>h` / `<localleader>H` | collapse / expand the box nearest the cursor (comment, finding, guide section) / all boxes | `:Purr collapse[!]` |
+| `<localleader>a` / `<localleader>A` | ask Claude (`A`: the stronger model) | `:[range]Purr ask[!]` |
+| `<localleader>o` | the Overview in the panel | `:Purr overview` |
+| `<localleader><Tab>` | show / hide the panel | `:Purr panel [files\|overview\|chat]` |
 
 More commands: `:Purr chat` (show or hide the chat), `:Purr threads` (chats
 in the quickfix list), `:Purr comments` (open comments in the quickfix list),
@@ -158,7 +162,10 @@ In the chat, `<C-c>` stops a running answer.
 ### Inline or side by side
 
 Inline (the default) draws the diff over the file: added lines tinted,
-removed lines as virtual lines above where they were. Side by side opens a
+removed lines as virtual lines above where they were. With the diff off
+(`<localleader>d`) only the changed lines stay tinted: green where lines
+were added, orange where they replace removed ones, and a red sign where
+lines were removed. Side by side opens a
 modified file's base version, read-only, in a window on the left. Both
 windows use Neovim's diff mode, so they scroll together and changed words
 are marked, and each side shows its own comment boxes, padded to stay
@@ -167,7 +174,7 @@ removed files show in one window, and closing either window goes back to
 one.
 
 Pick it with `setup({ layout = "side_by_side" })`, or switch during a
-session with `<leader>rs` or `:Purr layout`.
+session with `<localleader>s` or `:Purr layout`.
 
 ## Agents: guides and comments
 
@@ -227,18 +234,18 @@ These are the defaults:
 ```lua
 require("purr").setup({
   layout = "inline",     -- or "side_by_side"
-  -- keys on changed files while a session is open
+  -- keys on changed files while a session is open ("" turns one off)
   file_keys = {
-    next = "<leader>rn", prev = "<leader>rp", viewed = "<leader>rv", overlay = "<leader>rd",
-    layout = "<leader>rs", comment = "<leader>rc", comment_file = "<leader>rC", ask = "<leader>ra",
-    ask_strong = "<leader>rA", overview = "<leader>ro", panel = "<leader>r<Tab>",
-    collapse = "<leader>rh", collapse_all = "<leader>rH",
-    next_comment = "]n", prev_comment = "[n",
+    next_hunk = "]]", prev_hunk = "[[", next_comment = "]n", prev_comment = "[n",
+    next = "<localleader>n", prev = "<localleader>p", viewed = "<localleader>v", overlay = "<localleader>d",
+    layout = "<localleader>s", comment = "<localleader>c", comment_file = "<localleader>C",
+    ask = "<localleader>a", ask_strong = "<localleader>A", overview = "<localleader>o",
+    panel = "<localleader><Tab>", collapse = "<localleader>h", collapse_all = "<localleader>H",
   },
   keys = { cancel = "<C-c>" }, -- in the chat: stop the answer
   panel_width = 70,      -- the Purr panel
   model = "sonnet",      -- chat model
-  strong_model = "opus", -- chat model for <leader>rA / :Purr ask!
+  strong_model = "opus", -- chat model for <localleader>A / :Purr ask!
   claude = "claude",     -- the claude CLI
 })
 ```
