@@ -284,6 +284,10 @@ describe("the panel", function()
     assert.truthy(overview.shown())
     assert.equal({ 1, panel.state.pst.overview.buf }, { #vim.api.nvim_tabpage_list_wins(0), vim.api.nvim_get_current_buf() })
     assert.equal("branch feature/notebook-members vs main", vim.api.nvim_get_current_line())
+    -- its highlight groups are defined, so headings and the diagram have colour
+    for _, g in ipairs({ "PurrOverviewTitle", "PurrOverviewSection", "PurrOverviewDiagram" }) do
+      assert.truthy(next(vim.api.nvim_get_hl(0, { name = g })), g)
+    end
     vim.api.nvim_feedkeys(vim.keycode("<localleader>o"), "mx", false)
     assert.equal({ tab, code }, { vim.api.nvim_get_current_tabpage(), vim.api.nvim_get_current_win() })
     vim.cmd("Purr overview")

@@ -276,6 +276,7 @@ local shown = setmetatable({}, { __mode = "v" })
 --- Draw the overview into its buffer.
 function M.render(st)
   require("purr.comments").set_hl()
+  set_hl()
   local ov = st.overview
   -- the overview's window, in whichever tab page
   local w = vim.fn.win_findbuf(ov.buf)[1] or -1

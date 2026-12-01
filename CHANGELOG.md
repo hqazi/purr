@@ -41,6 +41,10 @@ follow [Semantic Versioning](https://semver.org/).
   answer's usage is a short `8.5k tokens · $0.012` on its header; the full
   breakdown is still in the notification.
 
+### Fixed
+
+- The overview's headings, diagram and dim text have their colours again.
+
 ## [0.1.0] - 2026-11-27
 
 First public release.
