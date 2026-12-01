@@ -108,6 +108,8 @@ function M.open(words, cwd)
   words = words or {}
   local ov = require("purr.overlay")
   if M.session and #words == 0 and not cwd then
+    local tab = M.session.tab
+    if tab and vim.api.nvim_tabpage_is_valid(tab) then vim.api.nvim_set_current_tabpage(tab) end
     ov.open_file(ov.current() or ov.order(M.session)[1])
     return M.session
   end
@@ -119,6 +121,13 @@ function M.open(words, cwd)
   if #s.files == 0 then return notify(("no changes for %s"):format(s.target.key)) end
   M.close()
   M.session = s
+  if s.top ~= s.home then
+    -- a worktree review gets a tab page whose directory is the worktree, so
+    -- pickers, :grep and the LSP see the reviewed code
+    vim.cmd("tabnew")
+    vim.cmd("tcd " .. vim.fn.fnameescape(s.top))
+    s.tab = vim.api.nvim_get_current_tabpage()
+  end
   load(s)
   ov.start(s)
   require("purr.panel").open(s, "files")
@@ -167,22 +176,28 @@ end
 --- Toggle file `i` (index into session.files) viewed. Returns true when it is now viewed.
 function M.set_viewed(i)
   local s = M.session
-  local review = store.read_review(s.top, s.target.key) or s.review
+  local review = store.read_review(s.home, s.target.key) or s.review
   local e = s.model.files[i]
   local mark = e.viewed ~= "viewed"
   review.viewed[e.file.path] = mark and e.hash or nil
-  local ok, err = store.write_review(s.top, s.target.key, review)
+  local ok, err = store.write_review(s.home, s.target.key, review)
   if not ok then notify(err, vim.log.levels.ERROR) end
   M.review_changed(review)
   return mark
 end
 
---- :Purr close: end the session (overlays, file keys, side-by-side window, panel).
+--- :Purr close: end the session (overlays, file keys, side-by-side window,
+--- panel, and a worktree review's tab page).
 function M.close()
+  local tab = M.session and M.session.tab
   require("purr.ask").stop()
   require("purr.overlay").stop()
   require("purr.panel").close()
   M.session = nil
+  if tab and vim.api.nvim_tabpage_is_valid(tab) then
+    if #vim.api.nvim_list_tabpages() == 1 then vim.cmd("tabnew") end
+    vim.cmd("tabclose " .. vim.api.nvim_tabpage_get_number(tab))
+  end
 end
 
 --- The review `:Purr clean` / `:Purr comments` act on: the open one, else the

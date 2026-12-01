@@ -164,7 +164,8 @@ function M.prompt(ctx)
   return table.concat(out, "\n")
 end
 
---- The `claude` command line. opts: { model, resume = session id | nil, cmd? }.
+--- The `claude` command line. opts: { model, resume = session id | nil, cmd?,
+--- add_dir? (a directory outside the working one the agent may read) }.
 --- The prompt goes on stdin.
 function M.args(opts)
   local a = { opts.cmd or "claude", "-p",
@@ -174,6 +175,7 @@ function M.args(opts)
     -- .claude/ or .mcp.json); no MCP servers at all; no skills or commands
     "--tools", M.TOOLS, "--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands",
     "--append-system-prompt", M.RULES }
+  if opts.add_dir then vim.list_extend(a, { "--add-dir", opts.add_dir }) end
   if opts.resume then vim.list_extend(a, { "--resume", opts.resume }) end
   return a
 end
@@ -873,7 +875,9 @@ function M.send(t, question, strong)
     if answer.usage and not run.cancelled then notify(("%s answered · %s"):format(t.id, M.usage_text(answer.usage))) end
   end
 
-  local ok, proc = pcall(vim.system, M.args({ model = model, resume = not fresh and t.sessionId or nil, cmd = cfg.claude }), {
+  local ok, proc = pcall(vim.system, M.args({ model = model, resume = not fresh and t.sessionId or nil, cmd = cfg.claude,
+    -- in a worktree review, the diff is in .purr/<key>/ of the other checkout
+    add_dir = s.top ~= s.home and store.dir(s.home, s.target.key) or nil }), {
     cwd = s.top, stdin = input, text = true,
     stdout = function(_, data) if data then vim.schedule(function() handle(parser.feed(data)) end) end end,
     stderr = function(_, data) if data then table.insert(stderr, data) end end,
