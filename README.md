@@ -194,7 +194,9 @@ remove a review), `:Purr clean` and `:Purr close`.
 In the comment float, `<C-t>` cycles the type and `<C-s>` or `:w` saves. In
 the list float (`<CR>` on a box), `e` edits, `d` deletes and `x` resolves.
 On an AI finding, `p` turns it into your own comment and `x` dismisses it.
-In the chat, `<C-c>` stops a running answer.
+In the chat, `<C-c>` stops a running answer and `<C-h>` switches to the chat
+history (every chat in the review, newest last): `<CR>` on one opens its
+lines in the code window and its chat in the panel; `<C-h>` goes back.
 
 ![A chat about two selected lines in the Purr panel, next to the file with its AI finding](docs/chat.png)
 
@@ -284,7 +286,7 @@ require("purr").setup({
     ask = "<localleader>a", ask_strong = "<localleader>A", overview = "<localleader>o",
     panel = "<localleader><Tab>", collapse = "<localleader>h", collapse_all = "<localleader>H",
   },
-  keys = { cancel = "<C-c>" }, -- in the chat: stop the answer
+  keys = { cancel = "<C-c>", history = "<C-h>" }, -- in the chat: stop the answer, the chat history
   panel_width = 70,      -- the Purr panel
   model = "sonnet",      -- chat model
   strong_model = "opus", -- chat model for <localleader>A / :Purr ask!

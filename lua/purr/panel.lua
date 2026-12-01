@@ -96,6 +96,7 @@ local function new_buf(view)
   map("q", M.hide, "hide the panel")
   if view == "files" then map("<CR>", select, "open the file") end
   if view == "comments" then map("<CR>", comment_enter, "go to the comment") end
+  if view == "chat" then map(purr().config.keys.history, function() require("purr.ask").history() end, "the chat history") end
   return buf
 end
 
@@ -107,7 +108,7 @@ function M.chat_lines()
     "  Ask about a line or a selection. The", "  answer streams here; follow-ups keep", "  the context.", "" }
   local hls = { { 0, 0, #lines[1], "PurrChatTitle" } }
   local keys = { { fk.ask, "ask about the code" }, { fk.ask_strong, "ask the stronger model" },
-    { ":Purr threads", "every chat so far" } }
+    { purr().config.keys.history, "every chat so far" } }
   local width = 0
   for _, r in ipairs(keys) do width = math.max(width, #r[1]) end
   for _, r in ipairs(keys) do

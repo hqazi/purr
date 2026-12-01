@@ -436,6 +436,7 @@ local function save(t)
   store.write_thread(s.home, s.target.key, t)
   remark()
   if list_open() then M.list(false) end
+  if M.history_shown() then M.render_history() end
 end
 
 local function sign(t)
@@ -505,6 +506,7 @@ function M.buf()
   vim.keymap.set("n", "q", hide, vim.tbl_extend("force", o, { desc = "purr: hide the chat" }))
   vim.keymap.set("n", "<Tab>", function() require("purr.panel").cycle() end,
     vim.tbl_extend("force", o, { desc = "purr: next panel view" }))
+  vim.keymap.set("n", k.history, M.history, vim.tbl_extend("force", o, { desc = "purr: the chat history" }))
   return b
 end
 
@@ -680,10 +682,11 @@ end
 
 --- The window showing the chat: the Purr panel on its `chat` view. Opens it if needed.
 local function chat_win()
-  M.buf()
+  local b = M.buf()
   local panel = require("purr.panel")
   if not panel.state then return nil end
-  if not (panel.win() and panel.state.view == "chat") then panel.show("chat") end
+  local w = panel.win()
+  if not (w and panel.state.view == "chat" and vim.api.nvim_win_get_buf(w) == b) then panel.show("chat") end
   return panel.win()
 end
 
@@ -953,6 +956,97 @@ end
 function M.ask_about(x)
   if not x.file or x.fileLevel or not x.line then return notify("ask about a line comment, not a file one") end
   return M.start({ file = x.file, startLine = x.line, endLine = x.endLine or x.line, side = x.side or "head" })
+end
+
+-- The chat history: the chats in the panel's chat view, <CR> opens one -----------
+
+M.hist = nil -- { buf, rows = { line -> thread id } }
+local hist_ns = vim.api.nvim_create_namespace("purr.chat.history")
+
+--- The history's lines: a title, one row per chat (id, place, first
+--- question), the shown one marked. Returns lines, rows (line -> id), hls.
+function M.history_lines(list, shown)
+  local lines, rows = { "Chats", "" }, {}
+  local hls = { { 0, 0, 5, "PurrChatTitle" } }
+  for _, t in ipairs(list) do
+    if #t.messages > 0 then
+      local mark = t.id == shown and "▸ " or "  "
+      local head = ("%s%-4s %s"):format(mark, t.id, M.where(t.anchor))
+      table.insert(lines, head .. "  " .. first_question(t))
+      rows[#lines] = t.id
+      table.insert(hls, { #lines - 1, 2, 2 + #t.id, "PurrChatClaude" })
+      table.insert(hls, { #lines - 1, #head + 2, #lines[#lines], "PurrChatDim" })
+    end
+  end
+  if #lines == 2 then
+    table.insert(lines, "  No chats yet: ask about a line first")
+    table.insert(hls, { 2, 0, #lines[3], "PurrChatDim" })
+  end
+  return lines, rows, hls
+end
+
+local function hist_buf()
+  if M.hist and vim.api.nvim_buf_is_valid(M.hist.buf) then return M.hist.buf end
+  local b = vim.api.nvim_create_buf(false, true)
+  pcall(vim.api.nvim_buf_set_name, b, ("purr: %s chats"):format(session().target.key))
+  vim.bo[b].bufhidden, vim.bo[b].modifiable, vim.bo[b].filetype = "hide", false, "purr-history"
+  M.hist = { buf = b, rows = {} }
+  local function map(lhs, fn, desc) vim.keymap.set("n", lhs, fn, { buffer = b, nowait = true, desc = "purr: " .. desc }) end
+  map("<CR>", function() M.open_row(vim.api.nvim_win_get_cursor(0)[1]) end, "open the chat")
+  map(purr().config.keys.history, M.history, "back to the chat")
+  map("q", hide, "hide the panel")
+  map("<Tab>", function() require("purr.panel").cycle() end, "next panel view")
+  return b
+end
+
+--- Whether the panel shows the history.
+function M.history_shown()
+  local w = require("purr.panel").win()
+  return w ~= nil and M.hist ~= nil and vim.api.nvim_win_get_buf(w) == M.hist.buf
+end
+
+--- Draw the history into its buffer.
+function M.render_history()
+  local b = hist_buf()
+  local lines, rows, hls = M.history_lines(threads(), M.shown)
+  M.hist.rows = rows
+  vim.bo[b].modifiable = true
+  vim.api.nvim_buf_set_lines(b, 0, -1, false, lines)
+  vim.bo[b].modifiable = false
+  set_hl()
+  vim.api.nvim_buf_clear_namespace(b, hist_ns, 0, -1)
+  for _, h in ipairs(hls) do vim.api.nvim_buf_set_extmark(b, hist_ns, h[1], h[2], { end_col = h[3], hl_group = h[4] }) end
+end
+
+--- <C-h> in the chat: the history in the panel, or back to the chat.
+function M.history()
+  local panel = require("purr.panel")
+  if not panel.state then return notify("no review open") end
+  if M.history_shown() then return panel.show("chat") end
+  if not (panel.win() and panel.state.view == "chat") then panel.show("chat") end
+  M.render_history()
+  local w = panel.win()
+  vim.api.nvim_win_set_buf(w, M.hist.buf)
+  vim.api.nvim_set_current_win(w)
+  local first = 3
+  for l, id in pairs(M.hist.rows) do if id == M.shown then first = l end end
+  pcall(vim.api.nvim_win_set_cursor, w, { first, 0 })
+end
+
+--- <CR> in the history: the chat's lines in the code window, the chat in the panel.
+function M.open_row(l)
+  local t = M.hist and M.hist.rows[l] and by_id(M.hist.rows[l])
+  if not t then return end
+  local s, ov, a = session(), require("purr.overlay"), t.anchor
+  for i, f in ipairs(s.files) do
+    if f.path == a.file then
+      local line = a.startLine
+      if a.side == "base" and f.status ~= "deleted" then line = ov.map_line(f, "base", line) end
+      ov.open_file(i, line, true)
+      break
+    end
+  end
+  M.show(t, true)
 end
 
 --- :Purr chat: show / hide the chat.

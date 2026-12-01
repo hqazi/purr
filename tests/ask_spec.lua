@@ -342,6 +342,43 @@ describe("chat in real files", function()
     assert.equal("T2", ask.shown)
   end)
 
+  it("<C-h> in the chat lists the chats; <CR> opens one's lines and chat", function()
+    vim.api.nvim_set_current_win(panel.win())
+    vim.cmd("stopinsert")
+    vim.api.nvim_feedkeys(vim.keycode("<C-h>"), "x", false)
+    local w = panel.win()
+    assert.equal(w, vim.api.nvim_get_current_win())
+    assert.equal(ask.hist.buf, vim.api.nvim_win_get_buf(w))
+    assert.equal("chat", panel.state.view)
+    local l = vim.api.nvim_buf_get_lines(ask.hist.buf, 0, -1, false)
+    assert.equal({ "Chats", "", "  T1   app/handlers/notebooks.py:26-29  Why does search no longer filter?",
+      "▸ T2   app/authz.py:8  Slow one?" }, l)
+    assert.equal(4, vim.api.nvim_win_get_cursor(w)[1], "on the chat shown")
+    vim.api.nvim_win_set_cursor(w, { 3, 0 })
+    vim.api.nvim_feedkeys(vim.keycode("<CR>"), "x", false)
+    vim.cmd("stopinsert")
+    assert.equal(ask.buf(), vim.api.nvim_win_get_buf(w))
+    assert.equal(w, vim.api.nvim_get_current_win())
+    assert.equal({ "T1", "T1 · app/handlers/notebooks.py:26-29" }, { ask.shown, chat()[1] })
+    local cw = require("purr.overlay").code_win()
+    assert.equal(dir .. "/app/handlers/notebooks.py", vim.fn.resolve(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(cw))))
+    assert.equal(26, vim.api.nvim_win_get_cursor(cw)[1])
+    -- <C-h> twice: the history and back
+    vim.api.nvim_feedkeys(vim.keycode("<C-h>"), "x", false)
+    assert.truthy(ask.history_shown())
+    vim.api.nvim_feedkeys(vim.keycode("<C-h>"), "x", false)
+    assert.equal(ask.buf(), vim.api.nvim_win_get_buf(w))
+  end)
+
+  it("history_lines: one row per asked chat, the shown one marked", function()
+    local list = { { id = "T1", anchor = { file = "a.lua", startLine = 2, endLine = 2, side = "base" },
+      messages = { { role = "user", text = "Why?\nmore" } } }, { id = "T2", anchor = {}, messages = {} } }
+    local lines, rows = ask.history_lines(list, "T1")
+    assert.equal({ "Chats", "", "▸ T1   a.lua:2 (base)  Why?" }, lines)
+    assert.equal({ [3] = "T1" }, rows)
+    assert.equal("  No chats yet: ask about a line first", ask.history_lines({}, nil)[3])
+  end)
+
   it("reports a missing claude", function()
     purr.setup({ claude = stub_dir .. "/no-such-claude" })
     notes = {}
