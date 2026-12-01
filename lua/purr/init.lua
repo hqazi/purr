@@ -31,7 +31,7 @@ M.defaults = {
 }
 M.config = vim.deepcopy(M.defaults)
 
---- The open review: { top, target, files, warnings, args, review, model, from_disk } or nil.
+--- The open review: { top, home, target, files, warnings, args, review, model, from_disk } or nil.
 M.session = nil
 
 M.subcommands = { "next", "prev", "viewed", "overlay", "layout", "comment", "ask", "overview", "panel", "close",
@@ -48,35 +48,38 @@ M.notify = notify
 
 --- Resolve `words` (a target, §3) in `cwd`, add the exclude entry, write
 --- target.json and compute the diff. Returns
---- { top, target, files, sections, warnings, guide, guide_result } or nil and
---- an error. `files` are in review order (guide.order); `sections` is
+--- { top, home, target, files, sections, warnings, guide, guide_result } or nil and
+--- an error. `top` is where the code is, `home` the checkout that holds
+--- `.purr/` (the same unless the review has a worktree). `files` are in review order (guide.order); `sections` is
 --- guide.sections over them (nil without guide sections; guide.steps(sections)
 --- is the section-hunk reading order); `guide` is nil when absent or invalid,
 --- `guide_result` its { errors, warnings }. No UI.
 function M.prepare(cwd, words)
-  local top, err = git.toplevel(cwd)
-  if not top then return nil, "not in a git checkout" end
+  local here = git.toplevel(cwd)
+  if not here then return nil, "not in a git checkout" end
+  local home = store.home(here)
   local spec, perr = target.parse(words or {})
   if not spec then return nil, perr end
-  local ok, xerr = store.ensure_exclude(top)
+  local ok, xerr = store.ensure_exclude(home)
   if not ok then return nil, xerr end
-  local t, warnings = target.resolve(top, spec)
+  local t, warnings = target.resolve(home, spec)
   if not t then return nil, warnings end
+  local top = home
   local files, derr = git.diff(top, t.base, t.head)
   if not files then return nil, derr end
-  local wok, werr = store.write_target(top, t)
+  local wok, werr = store.write_target(home, t)
   if not wok then return nil, werr end
   local guide = require("purr.guide")
-  local g, gres = guide.load(top, t, files)
+  local g, gres = guide.load(home, t, files)
   files = guide.order(g, files)
-  return { top = top, target = t, files = files, sections = guide.sections(g, files), warnings = warnings,
+  return { top = top, home = home, target = t, files = files, sections = guide.sections(g, files), warnings = warnings,
     guide = g, guide_result = gres }
 end
 
 --- Fill in the review, the viewed marks (model), from_disk and the chats.
 local function load(s)
   local t = s.target
-  s.review = store.read_review(s.top, t.key) or { viewed = {}, comments = {}, dismissed = {} }
+  s.review = store.read_review(s.home, t.key) or { viewed = {}, comments = {}, dismissed = {} }
   s.model = model.build(s.files, s.review.viewed)
   s.from_disk = not t.head or git.rev_parse(s.top, "HEAD") == (t.headOid or git.rev_parse(s.top, t.head))
   require("purr.ask").load(s)
@@ -167,34 +170,38 @@ function M.close()
   M.session = nil
 end
 
-function M.clean()
-  local top, key
-  if M.session then
-    top, key = M.session.top, M.session.target.key
-  else
-    top = git.toplevel(vim.fn.getcwd())
-    if not top then return notify("not in a git checkout", vim.log.levels.ERROR) end
-    key = target.key(top, { kind = "auto" })
-    if not key then return notify("no target here", vim.log.levels.ERROR) end
+--- The review `:Purr clean` / `:Purr comments` act on: the open one, else the
+--- worktree's own review, else what `:Purr` would open here. Returns home,
+--- key, top (where the code is), or nil and an error.
+local function here()
+  local s = M.session
+  if s then return s.home, s.target.key, s.top end
+  local top = git.toplevel(vim.fn.getcwd())
+  if not top then return nil, "not in a git checkout" end
+  local home, key = store.home(top)
+  if not key then
+    local kerr
+    key, kerr = target.key(home, { kind = "auto" })
+    if not key then return nil, kerr or "no target here" end
   end
-  local d = store.dir(top, key)
+  return home, key, top
+end
+
+function M.clean()
+  local home, key = here()
+  if not home then return notify(key, vim.log.levels.ERROR) end
+  local d = store.dir(home, key)
   if vim.fn.isdirectory(d) == 0 then return notify("nothing at " .. d) end
   if vim.fn.confirm("Delete " .. d .. "?", "&Yes\n&No", 2) ~= 1 then return end
-  store.clean(top, key)
+  store.clean(home, key)
   notify("removed " .. d)
 end
 
 --- :Purr comments: the open comments in the quickfix list.
 function M.comments()
-  local top, key
-  if M.session then
-    top, key = M.session.top, M.session.target.key
-  else
-    top = git.toplevel(vim.fn.getcwd())
-    if not top then return notify("not in a git checkout", vim.log.levels.ERROR) end
-    key = target.key(top, { kind = "auto" })
-  end
-  local review = key and store.read_review(top, key)
+  local home, key, top = here()
+  if not home then return notify(key, vim.log.levels.ERROR) end
+  local review = store.read_review(home, key)
   if not review then return notify("no review here", vim.log.levels.ERROR) end
   local items = require("purr.comments").quickfix(top, review)
   if #items == 0 then return notify("no open comments") end

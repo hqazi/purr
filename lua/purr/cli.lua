@@ -25,10 +25,18 @@ local function die(msg, code)
   os.exit(code or 1)
 end
 
---- top level and key for the target words.
-local function locate(args)
+--- The checkout that holds .purr/ (the main one, also from inside a review
+--- worktree), and the worktree's review key when run in one.
+local function home()
   local top, err = git.toplevel(vim.fn.getcwd())
   if not top then die("not in a git checkout: " .. (err or "")) end
+  return store.home(top)
+end
+
+--- top level and key for the target words.
+local function locate(args)
+  local top, wkey = home()
+  if wkey and #args == 0 then return top, wkey end
   local spec, perr = target.parse(args)
   if not spec then die(perr, 2) end
   local key, kerr = target.key(top, spec)
@@ -40,8 +48,8 @@ end
 --- only review in .purr/, else the most recently opened one.
 local function locate_review(args)
   if #args > 0 then return locate(args) end
-  local top, err = git.toplevel(vim.fn.getcwd())
-  if not top then die("not in a git checkout: " .. (err or "")) end
+  local top, wkey = home()
+  if wkey then return top, wkey end
   local best, when
   for _, d in ipairs(vim.fn.glob(store.root(top) .. "/*/target.json", false, true)) do
     local t = vim.fn.getftime(d)
@@ -101,8 +109,7 @@ function commands.resolve(args)
 end
 
 function commands.validate(args)
-  local top, err = git.toplevel(vim.fn.getcwd())
-  if not top then die("not in a git checkout: " .. (err or "")) end
+  local top = home()
   local spec, perr = target.parse(args)
   if not spec then die(perr, 2) end
   local t, warnings = target.resolve(top, spec)

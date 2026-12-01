@@ -17,6 +17,17 @@ end
 function M.root(top) return top .. "/.purr" end
 function M.dir(top, key) return M.root(top) .. "/" .. key end
 
+--- A review's worktree: `.purr/<key>/wt`.
+function M.worktree(top, key) return M.dir(top, key) .. "/wt" end
+
+--- The checkout that holds `.purr/` for checkout `top`, and the review key when
+--- `top` is one of purr's worktrees (`<home>/.purr/<key>/wt`). Pure.
+function M.home(top)
+  local home, key = top:match("^(.+)/%.purr/([^/]+)/wt$")
+  if home then return home, key end
+  return top
+end
+
 --- Add `/.purr/` to the repo's exclude file once. Returns true, or nil and an error.
 function M.ensure_exclude(top)
   local path, err = require("purr.git").git_path(top, "info/exclude")

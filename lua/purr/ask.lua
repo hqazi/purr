@@ -401,7 +401,7 @@ local function session() return purr().session end
 
 --- Load the session's saved threads (called when a session starts).
 function M.load(s)
-  s.threads = store.read_threads(s.top, s.target.key)
+  s.threads = store.read_threads(s.home, s.target.key)
 end
 
 local function threads()
@@ -431,7 +431,7 @@ end
 
 local function save(t)
   local s = session()
-  store.write_thread(s.top, s.target.key, t)
+  store.write_thread(s.home, s.target.key, t)
   remark()
   if list_open() then M.list(false) end
 end
@@ -754,13 +754,20 @@ end
 --- Where the whole diff goes for the agent, relative to the checkout's top.
 function M.diff_rel(key) return ".purr/" .. key .. "/diff.patch" end
 
+--- The diff's path as the agent sees it: relative when the agent runs in the
+--- checkout that holds `.purr/`, absolute when it runs in a review worktree.
+function M.diff_path(s)
+  if s.top == s.home then return M.diff_rel(s.target.key) end
+  return s.home .. "/" .. M.diff_rel(s.target.key)
+end
+
 --- Write the whole diff of the session's target to diff.patch, so the agent
 --- can read it (it has no shell). Rewritten on every question: the working
 --- tree may have changed. Returns true, or nil and an error.
 function M.write_diff(s)
   local text, err = require("purr.git").diff_text(s.top, s.target.base, s.target.head)
   if not text then return nil, err end
-  local path = s.top .. "/" .. M.diff_rel(s.target.key)
+  local path = s.home .. "/" .. M.diff_rel(s.target.key)
   vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
   if vim.fn.writefile(vim.split(text, "\n", { plain = true }), path, "b") ~= 0 then
     return nil, "cannot write " .. path
@@ -769,9 +776,9 @@ function M.write_diff(s)
 end
 
 --- The note before a follow-up in a thread whose first prompt did not name the diff.
-function M.diff_note(key)
+function M.diff_note(path)
   return ("(The whole diff of the change is in %s; read or grep it for anything outside the selection.)")
-    :format(M.diff_rel(key))
+    :format(path)
 end
 
 --- The first prompt for thread `t` with `question`.
@@ -782,7 +789,7 @@ function M.first_prompt(t, question, with_diff)
   local findings, comments = M.on_anchor(g, s.review and s.review.comments, t.anchor)
   return M.prompt({ target = s.target, guide = g, entry = g and f and require("purr.guide").entry(g, f),
     findings = findings, comments = comments, files = s.files,
-    diff_path = with_diff and M.diff_rel(s.target.key) or nil, anchor = t.anchor,
+    diff_path = with_diff and M.diff_path(s) or nil, anchor = t.anchor,
     selection = M.selection(t.anchor), hunks = M.hunks_on(f, t.anchor), question = question })
 end
 
@@ -804,7 +811,7 @@ function M.send(t, question, strong)
   if not dok then notify("chat: the whole diff is not available: " .. tostring(derr), vim.log.levels.WARN) end
   local input = fresh and M.first_prompt(t, question, dok) or question
   -- a thread started before purr wrote the diff learns where it is now
-  if not fresh and dok and not t.diff then input = M.diff_note(s.target.key) .. "\n\n" .. question end
+  if not fresh and dok and not t.diff then input = M.diff_note(M.diff_path(s)) .. "\n\n" .. question end
   if dok then t.diff = true end
   M.last_input = input
   table.insert(t.messages, { role = "user", text = question, at = now() })

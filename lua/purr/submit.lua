@@ -181,7 +181,7 @@ end
 M.buf = nil
 M.kept = nil -- { text, verdict } from a cancelled buffer
 
-local function review_of(s) return store.read_review(s.top, s.target.key) end
+local function review_of(s) return store.read_review(s.home, s.target.key) end
 
 local function state()
   local s = purr().session
@@ -242,7 +242,7 @@ function M.post(b)
 
   review = review_of(s)
   M.mark_posted(review, parts, url)
-  local sok, serr = cm().save(s.top, t, review)
+  local sok, serr = cm().save(s.home, t, review)
   if not sok then notify(serr, vim.log.levels.ERROR) end
   require("purr").review_changed(review)
   M.kept = nil
