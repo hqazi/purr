@@ -209,7 +209,7 @@ session is locked down: read and search tools only, user setting sources
 only, `--strict-mcp-config`, no slash commands, `--max-turns 8`. Threads are
 saved as `.purr/<key>/threads/T<n>.json` and marked with a sign on their
 lines. A half-typed question is kept when switching threads, and a running
-answer keeps streaming. `<C-h>` in the chat swaps the panel window's buffer for
+answer keeps streaming. `H` in the chat swaps the panel window's buffer for
 the history (`ask.history_lines`, one row per thread); the panel's view stays
 `chat`, so `chat_win` checks the window's buffer, not just the view.
 

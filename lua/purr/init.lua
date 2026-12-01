@@ -21,7 +21,7 @@ M.defaults = {
     panel = "<localleader><Tab>", collapse = "<localleader>h", collapse_all = "<localleader>H",
   },
   -- Keys in the chat.
-  keys = { cancel = "<C-c>", history = "<C-h>" },
+  keys = { cancel = "<C-c>", history = "H" },
   -- Review a PR or branch that isn't checked out in a worktree of its own
   -- (.purr/<key>/wt), in a tab page of its own. false: read-only buffers.
   worktree = true,

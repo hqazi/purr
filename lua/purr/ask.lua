@@ -1018,7 +1018,7 @@ function M.render_history()
   for _, h in ipairs(hls) do vim.api.nvim_buf_set_extmark(b, hist_ns, h[1], h[2], { end_col = h[3], hl_group = h[4] }) end
 end
 
---- <C-h> in the chat: the history in the panel, or back to the chat.
+--- H in the chat: the history in the panel, or back to the chat.
 function M.history()
   local panel = require("purr.panel")
   if not panel.state then return notify("no review open") end

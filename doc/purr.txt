@@ -134,9 +134,9 @@ time; its statusline shows `files comments chat`.
   chat       the chat with Claude (|purr-chat|).
 
 In the panel <Tab> cycles the views, q hides it, R refreshes. In the chat
-<C-c> stops the running answer and <C-h> shows the chat history: every chat
+<C-c> stops the running answer and H shows the chat history: every chat
 of the review, one per line. <CR> on one opens its lines in the code window
-and its chat in the panel; <C-h> goes back to the chat.
+and its chat in the panel; H goes back to the chat.
 
                                                                *purr-overview*
 The overview is a dashboard of the whole review in a tab page of its own:
@@ -217,7 +217,7 @@ format is in `docs/agents.md` in the purr repository; check a guide with
   require("purr").setup({
     layout = "inline",                     -- or "side_by_side"
     file_keys = { next = "<leader>n" },    -- rename the keys on changed files
-    keys = { cancel = "<C-c>", history = "<C-h>" }, -- stop an answer, the history
+    keys = { cancel = "<C-c>", history = "H" }, -- stop an answer, the history
     panel_width = 70,
     model = "sonnet", strong_model = "opus", claude = "claude",
     worktree = true,                       -- |purr-worktree|
