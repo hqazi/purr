@@ -23,7 +23,7 @@ changing anything non-trivial. For the file formats, see
   agent reads the rest itself.
 
 **Non-goals:** a web UI or standalone TUI, hosts other than GitHub,
-creating worktrees or checking out branches, replying to existing GitHub
+checking out branches in the user's checkout, replying to existing GitHub
 threads.
 
 ## History
@@ -34,7 +34,10 @@ then could Neovim open it. That needed many agent permissions, couldn't
 review anything without a PR and an AI pass, and left worktrees that were
 hard to find. The current design turns that around: the user reviews on
 their own in the checkout they have open, and AI is an optional guide that
-any tool can write.
+any tool can write. A target that isn't checked out does get a worktree
+again, but purr makes it on `:Purr`, keeps it next to the review's files in
+`.purr/<key>/wt`, lists it in `:Purr reviews` and removes it with the
+review.
 
 A diff tab (one generated buffer with every file, a file tree, unified or
 side-by-side layout, treesitter colours) survived from `prr` next to the
@@ -50,7 +53,7 @@ plugin/purr.lua          :Purr command and completion
 lua/purr/init.lua        setup(), defaults, session start/close, :Purr dispatch
 lua/purr/target.lua      parse targets (pure), resolve base/head, gh pr view
 lua/purr/git.lua         diff parsing (pure) + git calls
-lua/purr/store.lua       .purr paths, exclude entry, target/review/threads I/O
+lua/purr/store.lua       .purr paths, exclude entry, target/review/threads I/O, the review list
 lua/purr/guide.lua       guide decode + validate (pure), review order, sections, steps
 lua/purr/model.lua       viewed marks: file and section hashes, roll-up (pure)
 lua/purr/overlay.lua     the review view: overlay, side by side, file keys, next/prev/viewed, highlights
@@ -74,8 +77,10 @@ where you can.
 ## How a session works
 
 1. `init.prepare(cwd, words)` resolves the target (`target.resolve`), adds
-   the exclude entry, computes the diff (`git.diff`, untracked files
-   included), writes `target.json`, then loads and validates the guide.
+   the exclude entry, adds or moves the review worktree when the target
+   needs one ([Worktrees](#worktrees)), computes the diff (`git.diff`,
+   untracked files included), writes `target.json`, then loads and
+   validates the guide.
    `guide.order` puts `files` into review order, and `guide.sections` maps
    guide sections onto diff hunks. It has no UI; tests call it directly.
 2. `load` (in `init.lua`) adds `review` (from `review.json`),
@@ -98,6 +103,25 @@ covering it is (`model.mark_section`).
 **Review order.** `guide.order` produces the file order and
 `guide.steps(sections)` the section-hunk order; `overlay.step` walks
 whichever applies.
+
+## Worktrees
+
+A session has two roots: `top`, where the code is, and `home`, the checkout
+that holds `.purr/`. They are the same unless the target is a PR or branch
+whose head isn't the commit checked out in `home` (`target.needs_worktree`).
+Then `git.worktree` adds a detached worktree at `.purr/<key>/wt`, or moves
+it to the new head when it is clean, and `top` is the worktree. Everything
+under `.purr/` (review, threads, diff.patch, guide) goes through `home`, so
+removing the worktree never loses comments and the CLI and agents find the
+review in the main checkout. `store.home(top)` maps a worktree back to its
+`home` and key, so `:Purr` and `bin/purr` run inside one act on its review.
+
+`init.open` gives a worktree review a tab page with `:tcd` to the worktree
+(`session.tab`); `:Purr close` closes it. The chat runs in the worktree with
+`--add-dir` on `.purr/<key>/` for the diff. `store.clean` (`:Purr clean`,
+`:Purr reviews` → Remove, `purr clean`) runs `git worktree remove --force`
+and `prune` before deleting the directory. A PR head that isn't local is
+fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
 
 ## Real files
 
@@ -220,8 +244,6 @@ Ideas that fit the design but aren't built yet:
 - **Comments that follow the code.** Anchors are line numbers. Storing the
   anchored lines' text and re-finding the nearest match on open would keep
   comments in place while an agent edits. Small to medium.
-- **PRs that aren't checked out.** An opt-in throwaway worktree under
-  `.purr/pr-<n>/wt` would remove the need for `gh pr checkout`. Small.
 - **Commit ranges** (`:Purr a..b`) and stepping commit by commit. Small.
 - **Other chat CLIs.** The chat runs `claude`; another agent CLI needs its
   own args and stream parser in `ask.lua`. Medium.

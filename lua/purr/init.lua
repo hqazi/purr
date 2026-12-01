@@ -38,7 +38,7 @@ M.config = vim.deepcopy(M.defaults)
 M.session = nil
 
 M.subcommands = { "next", "prev", "viewed", "overlay", "layout", "comment", "ask", "overview", "panel", "close",
-  "refresh", "clean", "comments", "submit", "chat", "threads", "collapse" }
+  "refresh", "clean", "comments", "submit", "chat", "threads", "collapse", "reviews" }
 
 function M.setup(opts)
   M.config = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts or {})
@@ -223,8 +223,47 @@ function M.clean()
   local d = store.dir(home, key)
   if vim.fn.isdirectory(d) == 0 then return notify("nothing at " .. d) end
   if vim.fn.confirm("Delete " .. d .. "?", "&Yes\n&No", 2) ~= 1 then return end
-  store.clean(home, key)
+  M.remove(home, key)
   notify("removed " .. d)
+end
+
+--- Remove review `key` of `home`: its worktree (with the buffers of its files)
+--- and its `.purr/<key>/`. Closes it first when it is the open one.
+function M.remove(home, key)
+  local s = M.session
+  if s and s.home == home and s.target.key == key then M.close() end
+  local wt = store.worktree(home, key) .. "/"
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_get_name(b):sub(1, #wt) == wt then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
+  end
+  return store.clean(home, key)
+end
+
+--- :Purr reviews: pick a review in `.purr/` to open or remove.
+function M.reviews()
+  local home
+  if M.session then
+    home = M.session.home
+  else
+    local top = git.toplevel(vim.fn.getcwd())
+    if not top then return notify("not in a git checkout", vim.log.levels.ERROR) end
+    home = store.home(top)
+  end
+  local list = store.reviews(home)
+  if #list == 0 then return notify("no reviews in " .. store.root(home)) end
+  vim.ui.select(list, { prompt = "purr reviews", format_item = store.label }, function(e)
+    if not e then return end
+    vim.ui.select({ "Open", "Remove" }, { prompt = store.label(e) }, function(action)
+      if action == "Open" then
+        M.open(target.words(e.target), home)
+      elseif action == "Remove" then
+        if vim.fn.confirm(("Remove the review %s (comments, chats%s)?"):format(e.key,
+          e.worktree and ", worktree" or ""), "&Yes\n&No", 2) ~= 1 then return end
+        M.remove(home, e.key)
+        M.notify("removed " .. e.key)
+      end
+    end)
+  end)
 end
 
 --- :Purr comments: the open comments in the quickfix list.
@@ -261,6 +300,8 @@ function M.command(words, o)
     return M.clean()
   elseif sub == "comments" then
     return M.comments()
+  elseif sub == "reviews" then
+    return M.reviews()
   elseif sub == "submit" then
     return require("purr.submit").open()
   elseif sub == "next" or sub == "prev" then

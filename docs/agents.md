@@ -24,7 +24,7 @@ A review **target** is one of:
 | *(none)* | uncommitted changes: staged, unstaged and untracked | `HEAD` → working tree |
 | *(none)*, clean tree | the current branch | merge base with the default branch → working tree |
 | `<branch>` | a local branch | merge base with the default branch → `<branch>` |
-| `123`, `#123`, `owner/repo#123`, PR URL | a GitHub PR (checked out) | merge base of `origin/<baseRef>` and the PR head → PR head |
+| `123`, `#123`, `owner/repo#123`, PR URL | a GitHub PR | merge base of `origin/<baseRef>` and the PR head → PR head |
 
 `--base <ref>` overrides the base for a branch or a no-argument review. The
 default branch is `origin/HEAD`, else `main`, else `master`.
@@ -37,12 +37,20 @@ time it runs, so the directory never shows in `git status`.
 
 | File | Owner | Contents |
 |---|---|---|
-| `target.json` | purr | the resolved target: `kind`, `key`, `base`, `baseRef`, `head`, and for PRs `number`, `title`, `body`, `url`, `author`, `headOid`, `state` |
+| `target.json` | purr | the resolved target: `kind`, `key`, `base`, `baseRef`, `head`, and for PRs `number`, `title`, `body`, `url`, `author`, `headOid`, `state`; `worktree` (absolute path) when the code is in a review worktree |
 | `review.json` | purr | viewed marks, comments, section marks, dismissed findings |
 | `comments.md` | purr | the open comments as markdown, rewritten on every change |
 | `threads/T<n>.json` | purr | chat threads |
 | `diff.patch` | purr | the whole diff (`git diff` base → head), rewritten when a chat question is sent, for the chat agent to read |
 | `guide.json` | guide producer | the guide; purr never writes it |
+| `wt/` | purr | the review worktree, when the target isn't checked out |
+
+A PR or branch whose head isn't the commit checked out in the checkout is
+reviewed in a detached git worktree at `.purr/<key>/wt`, at the target's
+head. The review's files stay in the main checkout's `.purr/<key>/`, not
+inside the worktree. Read the code there (or with `git show <headOid>:<path>`);
+never edit it. The CLI works from inside a worktree too: it finds the main
+checkout and the worktree's review.
 
 `purr dir <target>` prints the directory without creating anything, so a
 producer can find out where to write before purr has ever opened the target.
@@ -58,7 +66,7 @@ purr dir [target]                      print .purr/<key> (creates nothing)
 purr validate [target]                 validate guide.json; errors exit 1
 purr comments [target] [--json]        print the open comments
 purr resolve <id> [note] [--target t]  mark a comment resolved, with a note
-purr clean [target]                    remove .purr/<key>
+purr clean [target]                    remove .purr/<key> and its worktree
 ```
 
 `[target]` is a target as in the table above. If it is omitted, purr picks

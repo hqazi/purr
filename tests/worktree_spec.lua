@@ -77,6 +77,73 @@ describe("a branch that isn't checked out", function()
   end)
 end)
 
+describe(":Purr reviews", function()
+  local select, confirm = vim.ui.select, vim.fn.confirm
+  local picks, shown = {}, {}
+  vim.ui.select = function(items, opts, cb)
+    table.insert(shown, vim.tbl_map(opts.format_item or tostring, items))
+    local want = table.remove(picks, 1)
+    for i, item in ipairs(items) do
+      if (opts.format_item or tostring)(item) == want then return cb(item, i) end
+    end
+    cb(nil)
+  end
+  vim.fn.confirm = function() return 1 end
+  vim.cmd("Purr close")
+  local feature_label = feature .. " · 0 open comments · worktree"
+
+  it("lists the reviews and opens one again in its worktree", function()
+    shown, picks = {}, { feature_label, "Open" }
+    vim.cmd("Purr reviews")
+    assert.equal({ feature_label }, shown[1])
+    assert.equal({ "Open", "Remove" }, shown[2])
+    assert.equal({ key, wt }, { purr.session.target.key, purr.session.top })
+    assert.equal(wt, vim.fn.getcwd(-1, 0))
+  end)
+
+  it("removes the open review: closed, worktree, buffers and state gone", function()
+    picks = { feature_label, "Remove" }
+    vim.cmd("Purr reviews")
+    assert.equal(nil, purr.session)
+    assert.equal(1, #vim.api.nvim_list_tabpages())
+    assert.equal(0, vim.fn.isdirectory(dir .. "/.purr/" .. key))
+    assert.falsy(vim.fn.system({ "git", "-C", dir, "worktree", "list" }):find(key, 1, true))
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      assert.falsy(vim.api.nvim_buf_get_name(b):find(wt, 1, true), vim.api.nvim_buf_get_name(b))
+    end
+  end)
+
+  vim.ui.select, vim.fn.confirm = select, confirm
+end)
+
+describe("a PR that isn't checked out", function()
+  local bin = vim.fn.tempname()
+  vim.fn.mkdir(bin, "p")
+  local oid = vim.trim(vim.fn.system({ "git", "-C", dir, "rev-parse", feature }))
+  vim.fn.writefile({ vim.json.encode({ number = 12, title = "Members", body = "", url = "https://github.com/demo/n/pull/12",
+    author = { login = "demo" }, baseRefName = "main", headRefName = feature, headRefOid = oid, state = "OPEN" }) },
+    bin .. "/pr.json")
+  vim.fn.writefile({ "#!/usr/bin/env bash", "cat " .. vim.fn.shellescape(bin .. "/pr.json") }, bin .. "/gh")
+  vim.fn.setfperm(bin .. "/gh", "rwxr-xr-x")
+  local path = vim.env.PATH
+  vim.env.PATH = bin .. ":" .. path
+  vim.fn.system({ "git", "-C", dir, "remote", "add", "origin", dir })
+
+  it("opens the overview over the worktree tab; :Purr close closes both", function()
+    vim.cmd("Purr 12")
+    local pwt = dir .. "/.purr/pr-12/wt"
+    assert.equal(pwt, purr.session.top)
+    assert.equal(3, #vim.api.nvim_list_tabpages())
+    assert.equal(pwt, vim.fn.getcwd(-1, 0))
+    vim.cmd("Purr close")
+    assert.equal(1, #vim.api.nvim_list_tabpages())
+    assert.equal(dir, vim.fn.getcwd())
+  end)
+
+  vim.env.PATH = path
+  vim.fn.delete(bin, "rf")
+end)
+
 vim.fn.chdir(cwd)
 purr.notify = notify
 purr.config = config

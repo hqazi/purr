@@ -26,6 +26,8 @@ isn't, purr works the same way.
 
 - **Three kinds of target:** uncommitted changes (untracked files included),
   a local branch, or a GitHub PR (`123`, `#123`, `owner/repo#123` or a URL).
+- **No checkout dance:** a PR or branch that isn't checked out opens in a
+  throwaway worktree, in a tab page of its own; your branch stays put.
 - **Review in the real files:** added lines are tinted, removed lines show
   as virtual lines, and every buffer of a changed file gets the overlay
   however you opened it.
@@ -95,8 +97,9 @@ ln -s ~/.local/share/nvim/lazy/purr/bin/purr ~/.local/bin/purr
 ```vim
 :Purr                 " uncommitted changes (the current branch on a clean tree)
 :Purr feature/x       " a local branch against the default branch
-:Purr 123             " a PR (check it out first: gh pr checkout 123)
+:Purr 123             " a PR
 :Purr --base main     " everything on this branch so far, committed or not
+:Purr reviews         " the reviews you have: open one again, or remove it
 ```
 
 `:Purr` opens the first changed file in review order with the overlay on,
@@ -117,6 +120,28 @@ dashboard in its own tab page; `<localleader>o` goes back and forth. Then:
 Review state lives in `.purr/<key>/` at the top of the checkout. purr adds
 `.purr/` to the repo's `info/exclude` file, so it never shows in
 `git status`. `:Purr clean` deletes it.
+
+### PRs and branches that aren't checked out
+
+When the PR or branch you name isn't the commit checked out, purr adds a
+detached git worktree at `.purr/<key>/wt` (fetching the PR head from
+`origin` if it's missing) and opens the review in a new tab page whose
+directory is the worktree. Pickers, `:grep` and your LSP in that tab see the
+reviewed code; your own branch and uncommitted work are untouched. No local
+branch is created.
+
+- `:Purr close` closes the tab and keeps the worktree, so `:Purr 123` later
+  opens straight away. If the PR moved on, the worktree moves to the new
+  head (unless you edited files in it).
+- `:Purr reviews` lists every review in `.purr/` (title, open comments,
+  merged or closed, worktree) and opens or removes one. Removing deletes the
+  worktree and the review's comments and chats together.
+- The worktree has only what git tracks: no `node_modules`, build output or
+  `.env`. Install dependencies there if your LSP needs them.
+- Some language servers index ignored directories; if yours picks up the
+  copy under `.purr/`, add `.purr` to its excludes.
+- `setup({ worktree = false })` turns this off: such targets then open as
+  read-only buffers, without LSP.
 
 To try it without touching a real project, build the demo repo:
 `make demo DIR=/tmp/purr-demo`, then `cd /tmp/purr-demo` and run `:Purr`.
@@ -159,8 +184,8 @@ have a `:Purr` subcommand that works from any window:
 
 More commands: `:Purr chat` (show or hide the chat), `:Purr threads` (chats
 in the quickfix list), `:Purr comments` (open comments in the quickfix list),
-`:Purr submit` (PR targets), `:Purr refresh`, `:Purr clean` and
-`:Purr close`.
+`:Purr submit` (PR targets), `:Purr refresh`, `:Purr reviews` (open or
+remove a review), `:Purr clean` and `:Purr close`.
 
 In the comment float, `<C-t>` cycles the type and `<C-s>` or `:w` saves. In
 the list float (`<CR>` on a box), `e` edits, `d` deletes and `x` resolves.
@@ -193,7 +218,7 @@ purr dir [target]                 print .purr/<key>
 purr validate [target]            check guide.json; errors exit 1
 purr comments [target] [--json]   the open comments
 purr resolve <id> [note]          mark one addressed, with a note
-purr clean [target]               remove .purr/<key>
+purr clean [target]               remove .purr/<key> (and its worktree)
 ```
 
 - **A guide** (`guide.json`) is written by any tool and only read by purr.
@@ -214,6 +239,7 @@ Two optional skills come with purr:
 - **`purr-guide`**: "guide my changes / branch x / PR 123 for purr". Reads
   the diff, writes `guide.json` and validates it. Permissions:
   `Bash(purr *)`, `Bash(git diff*)`, `Bash(git log*)`, `Bash(git status*)`,
+  `Bash(git show*)`, `Bash(git cat-file*)`, `Bash(git fetch origin pull/*)`,
   `Bash(gh pr view*)`, `Bash(gh pr diff*)`, plus read access and write access
   to `.purr/`.
 - **`purr-address`**: "address my review". Reads `purr comments`, fixes
@@ -255,6 +281,7 @@ require("purr").setup({
   model = "sonnet",      -- chat model
   strong_model = "opus", -- chat model for <localleader>A / :Purr ask!
   claude = "claude",     -- the claude CLI
+  worktree = true,       -- a PR or branch that isn't checked out: review it in .purr/<key>/wt
 })
 ```
 
@@ -263,8 +290,6 @@ See `:help purr` for everything.
 ## Limitations
 
 - GitHub is the only host for PRs, through `gh`.
-- A PR has to be checked out (`gh pr checkout <n>`) to review it in the real
-  files. purr never checks out branches or creates worktrees.
 - Comments are anchored to line numbers, so they don't move when the code
   under them changes.
 - Chats use the `claude` CLI only.

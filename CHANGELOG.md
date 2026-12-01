@@ -6,7 +6,18 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A PR or branch that isn't checked out opens in a throwaway git worktree
+  (`.purr/<key>/wt`), in a tab page of its own whose directory is the
+  worktree; no more `gh pr checkout`. `setup({ worktree = false })` keeps
+  the read-only buffers. `target.json` records it as `worktree`.
+- `:Purr reviews`: the reviews in `.purr/`, to open again or remove
+  (worktree, comments and chats together).
+
 ### Changed
+
+- `:Purr clean` and `purr clean` also remove the review's worktree.
 
 - Shorter keys on changed files: `<localleader>` and a letter instead of
   `<leader>r` and a letter (`<localleader>n`, `<localleader>c`, …).
