@@ -18,9 +18,9 @@ a reading order in sections (ordered by risk, not by file name) and inline
 findings. When a guide is there, purr shows it and follows its order. When it
 isn't, purr works the same way.
 
-![purr reviewing a branch: a guide section header, an AI finding and a comment over the real file, with the Purr panel on the right](docs/screenshot.png)
+![purr reviewing a branch in LazyVim: the explorer on the left, the real file with a guide section box, an AI finding and a comment, and the Purr panel on the right](docs/screenshot.png)
 
-<sub>Reviewing the demo branch with a guide: the section header and why/check above the hunk, an AI finding, your own comment, and the panel listing the sections in reading order.</sub>
+<sub>Reviewing the demo branch with a guide, in LazyVim with the GitHub dark theme: the section box above its hunk, an AI finding, your own comment, and the panel listing the sections in reading order.</sub>
 
 ## Features
 
@@ -162,6 +162,8 @@ sections, the PR description or commits, and your open comments.
 in the overview `<CR>` opens the item under the cursor in the review and `q`
 goes back.
 
+![The overview: the target, the AI summary and diagram, decisions, findings, a flow, the sections in reading order and your open comments](docs/overview.png)
+
 Keys on changed files, buffer-local while a session is open (they shadow
 your own mappings of the same keys there until `:Purr close`). Most are
 `<localleader>` and a letter (`\` by default, and in LazyVim). Many also
@@ -192,6 +194,8 @@ the list float (`<CR>` on a box), `e` edits, `d` deletes and `x` resolves.
 On an AI finding, `p` turns it into your own comment and `x` dismisses it.
 In the chat, `<C-c>` stops a running answer.
 
+![A chat about two selected lines in the Purr panel, next to the file with its AI finding](docs/chat.png)
+
 ### Inline or side by side
 
 Inline (the default) draws the diff over the file: added lines tinted,
@@ -208,6 +212,8 @@ one.
 
 Pick it with `setup({ layout = "side_by_side" })`, or switch during a
 session with `<localleader>s` or `:Purr layout`.
+
+![Side by side: the base version on the left, the real file with its boxes on the right, and the panel's comments view](docs/side-by-side.png)
 
 ## Agents: guides and comments
 
