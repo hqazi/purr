@@ -100,10 +100,12 @@ function M.read_threads(top, key)
   return out
 end
 
---- Delete `.purr/<key>`. Returns true if there was something to delete.
+--- Delete `.purr/<key>`, its worktree included. Returns true if there was
+--- something to delete.
 function M.clean(top, key)
   local d = M.dir(top, key)
   if vim.fn.isdirectory(d) == 0 then return false end
+  require("purr.git").remove_worktree(top, M.worktree(top, key))
   vim.fn.delete(d, "rf")
   return true
 end

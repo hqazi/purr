@@ -99,6 +99,8 @@ local feature = "feature/notebook-members"
 local key = "branch-feature-notebook-members"
 local path = "app/handlers/notebooks.py"
 vim.cmd("runtime plugin/purr.lua")
+-- the branch is not checked out: review it in read-only buffers, not a worktree
+purr.config.worktree = false
 local notify = purr.notify
 local said = {}
 purr.notify = function(m) table.insert(said, m) end
@@ -301,3 +303,4 @@ end)
 
 vim.fn.delete(dir, "rf")
 purr.notify = notify
+purr.config.worktree = true

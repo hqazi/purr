@@ -89,13 +89,12 @@ function M.resolve(top, spec)
       git.run({ "fetch", "--quiet", "origin", ("+refs/heads/%s:refs/remotes/%s"):format(pr.baseRefName, base_ref) }, top)
       if not git.rev_parse(top, base_ref) then return nil, "base " .. base_ref .. " is missing and could not be fetched" end
     end
-    local here = git.rev_parse(top, "HEAD")
-    if here ~= pr.headRefOid then
+    if not git.rev_parse(top, pr.headRefOid) then
+      git.run({ "fetch", "--quiet", "origin", ("refs/pull/%d/head"):format(pr.number) }, top)
       if not git.rev_parse(top, pr.headRefOid) then
-        return nil, ("PR #%d head %s is not here; `gh pr checkout %d`"):format(pr.number, pr.headRefOid:sub(1, 7), pr.number)
+        return nil, ("PR #%d head %s is not here and could not be fetched from origin"):format(pr.number,
+          pr.headRefOid:sub(1, 7))
       end
-      table.insert(warnings, ("checked out %s, PR head is %s; `gh pr checkout %d`"):format(
-        (here or "nothing"):sub(1, 7), pr.headRefOid:sub(1, 7), pr.number))
     end
     local base, err2 = merge_base(top, base_ref, pr.headRefOid)
     if not base then return nil, err2 end
@@ -132,6 +131,19 @@ function M.resolve(top, spec)
   if not base then return nil, err end
   return { kind = branch and "branch" or "changes", key = branch and store.key({ kind = "branch", branch = branch }) or "changes",
     branch = branch, base = base, baseRef = default }, warnings
+end
+
+--- Whether target `t` is reviewed in a worktree: it names a commit and that
+--- commit is not the one checked out in `top`.
+function M.needs_worktree(top, t)
+  return t.headOid ~= nil and git.rev_parse(top, "HEAD") ~= t.headOid
+end
+
+--- The `:Purr` words that open saved target `t` again (pure).
+function M.words(t)
+  if t.kind == "pr" then return { t.url or tostring(t.number) } end
+  if t.kind == "branch" and t.head then return { t.branch, "--base", t.baseRef } end
+  return {}
 end
 
 return M

@@ -22,6 +22,9 @@ M.defaults = {
   },
   -- Keys in the chat.
   keys = { cancel = "<C-c>" },
+  -- Review a PR or branch that isn't checked out in a worktree of its own
+  -- (.purr/<key>/wt), in a tab page of its own. false: read-only buffers.
+  worktree = true,
   -- Width of the Purr panel.
   panel_width = 70,
   -- Chats: the cheap model, the stronger one (<localleader>A, :Purr ask!), the CLI.
@@ -57,7 +60,12 @@ M.notify = notify
 function M.prepare(cwd, words)
   local here = git.toplevel(cwd)
   if not here then return nil, "not in a git checkout" end
-  local home = store.home(here)
+  local home, wkey = store.home(here)
+  -- `:Purr` in a review's worktree reopens that review
+  if wkey and #(words or {}) == 0 then
+    local saved = store.read_target(home, wkey)
+    if saved then words = target.words(saved) end
+  end
   local spec, perr = target.parse(words or {})
   if not spec then return nil, perr end
   local ok, xerr = store.ensure_exclude(home)
@@ -65,6 +73,13 @@ function M.prepare(cwd, words)
   local t, warnings = target.resolve(home, spec)
   if not t then return nil, warnings end
   local top = home
+  if M.config.worktree and target.needs_worktree(home, t) then
+    top = store.worktree(home, t.key)
+    local wok, werr = git.worktree(home, top, t.headOid)
+    if not wok then return nil, werr end
+    if werr then table.insert(warnings, werr) end
+    t.worktree = top
+  end
   local files, derr = git.diff(top, t.base, t.head)
   if not files then return nil, derr end
   local wok, werr = store.write_target(home, t)
