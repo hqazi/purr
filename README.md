@@ -18,13 +18,9 @@ a reading order in sections (ordered by risk, not by file name) and inline
 findings. When a guide is there, purr shows it and follows its order. When it
 isn't, purr works the same way.
 
-![purr reviewing a branch in LazyVim: the explorer on the left, the real file with a guide section box, an AI finding and a comment, and the Purr panel on the right](docs/screenshot.png)
+![Reviewing PR #7: :Purr 7 opens the overview, then the code with the diff over it; stepping through changes, a comment, a question to Claude, marking the section viewed, and the overview again](docs/demo.gif)
 
-<sub>Reviewing the demo branch with a guide, in LazyVim with the GitHub dark theme: the section box above its hunk, an AI finding, your own comment, and the panel listing the sections in reading order.</sub>
-
-![A 30-second review: open it from the LazyVim dashboard, step through the changes, comment, ask Claude about two lines, mark the section viewed, and open the overview](docs/demo.gif)
-
-<sub>The flow in 30 seconds: `:Purr`, `]]` through the changes, a comment, a question to Claude, `<localleader>v` on to the next section, and the overview.</sub>
+<sub>A PR review in LazyVim: `:Purr 7` fetches the PR into a worktree and opens the overview, `<localleader>o` goes into the code, `]]` steps through the changes, `<localleader>c` comments, `<localleader>a` asks Claude, `<localleader>v` marks the section viewed and opens the next one. The PR is the generated demo repo.</sub>
 
 ## Features
 
@@ -151,6 +147,8 @@ To try it without touching a real project, build the demo repo:
 `make demo DIR=/tmp/purr-demo`, then `cd /tmp/purr-demo` and run `:Purr`.
 
 ## Reviewing in the real files
+
+![purr reviewing a branch in LazyVim: the explorer on the left, the real file with a guide section box, an AI finding and a comment, and the Purr panel on the right](docs/screenshot.png)
 
 The layout is your own explorer on the left, the code in the middle and the
 Purr panel on the right. The panel shows one view at a time: `files` (the
