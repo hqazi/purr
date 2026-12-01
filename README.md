@@ -22,6 +22,10 @@ isn't, purr works the same way.
 
 <sub>Reviewing the demo branch with a guide, in LazyVim with the GitHub dark theme: the section box above its hunk, an AI finding, your own comment, and the panel listing the sections in reading order.</sub>
 
+![A 30-second review: open it from the LazyVim dashboard, step through the changes, comment, ask Claude about two lines, mark the section viewed, and open the overview](docs/demo.gif)
+
+<sub>The flow in 30 seconds: `:Purr`, `]]` through the changes, a comment, a question to Claude, `<localleader>v` on to the next section, and the overview.</sub>
+
 ## Features
 
 - **Three kinds of target:** uncommitted changes (untracked files included),
