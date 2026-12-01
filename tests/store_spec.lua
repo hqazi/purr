@@ -7,6 +7,21 @@ describe("store keys", function()
     assert.equal("x-y-z--", store.slug("x y@z/ä"):sub(1, 7))
   end)
 
+  it("finds the checkout that holds .purr/ from a review worktree", function()
+    assert.equal({ "/src/app" }, { store.home("/src/app") })
+    assert.equal({ "/src/app", "pr-12" }, { store.home("/src/app/.purr/pr-12/wt") })
+    assert.equal({ "/src/app/.purr/pr-12/wt/x" }, { store.home("/src/app/.purr/pr-12/wt/x") })
+    assert.equal("/src/app/.purr/branch-x/wt", store.worktree("/src/app", "branch-x"))
+  end)
+
+  it("labels reviews for the list", function()
+    assert.equal("#12 Fix it · 1 open comment · merged · worktree", store.label({ key = "pr-12", open = 1, worktree = true,
+      target = { kind = "pr", number = 12, title = "Fix it", state = "merged" } }))
+    assert.equal("#12 · 0 open comments", store.label({ key = "pr-12", open = 0, target = { kind = "pr", number = 12, state = "open" } }))
+    assert.equal("me/x · 2 open comments", store.label({ key = "branch-me-x", open = 2, target = { kind = "branch", branch = "me/x" } }))
+    assert.equal("uncommitted changes · 0 open comments", store.label({ key = "changes", open = 0, target = { kind = "changes" } }))
+  end)
+
   it("makes keys per kind", function()
     assert.equal("changes", store.key({ kind = "changes" }))
     assert.equal("branch-me-fix-1", store.key({ kind = "branch", branch = "me/fix#1" }))

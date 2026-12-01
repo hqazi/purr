@@ -704,11 +704,11 @@ local function viewed_section()
   local k = current_step(steps)
   if not k then return notify("no file of this review here", vim.log.levels.WARN) end
   local sk = steps[k].section
-  local review = require("purr.store").read_review(s.top, s.target.key) or s.review
+  local review = require("purr.store").read_review(s.home, s.target.key) or s.review
   local hash = model.section_hash(s.sections[sk], s.files)
   local mark = (review.sections or {})[s.sections[sk].id] ~= hash
   model.mark_section(review, s.sections, s.files, sk, mark)
-  local ok, err = require("purr.store").write_review(s.top, s.target.key, review)
+  local ok, err = require("purr.store").write_review(s.home, s.target.key, review)
   if not ok then notify(err, vim.log.levels.ERROR) end
   purr().review_changed(review)
   if not mark then return M.open_step(k) end

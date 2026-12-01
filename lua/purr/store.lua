@@ -17,6 +17,17 @@ end
 function M.root(top) return top .. "/.purr" end
 function M.dir(top, key) return M.root(top) .. "/" .. key end
 
+--- A review's worktree: `.purr/<key>/wt`.
+function M.worktree(top, key) return M.dir(top, key) .. "/wt" end
+
+--- The checkout that holds `.purr/` for checkout `top`, and the review key when
+--- `top` is one of purr's worktrees (`<home>/.purr/<key>/wt`). Pure.
+function M.home(top)
+  local home, key = top:match("^(.+)/%.purr/([^/]+)/wt$")
+  if home then return home, key end
+  return top
+end
+
 --- Add `/.purr/` to the repo's exclude file once. Returns true, or nil and an error.
 function M.ensure_exclude(top)
   local path, err = require("purr.git").git_path(top, "info/exclude")
@@ -89,10 +100,50 @@ function M.read_threads(top, key)
   return out
 end
 
---- Delete `.purr/<key>`. Returns true if there was something to delete.
+--- The reviews in `.purr/` (directories with a target.json), most recently
+--- opened first: { key, target, open (open comments), worktree (bool) }.
+function M.reviews(top)
+  local out = {}
+  for _, path in ipairs(vim.fn.glob(M.root(top) .. "/*/target.json", false, true)) do
+    local t = M.read_json(path)
+    if type(t) == "table" then
+      local key = vim.fn.fnamemodify(path, ":h:t")
+      local r = M.read_review(top, key) or { comments = {} }
+      table.insert(out, { key = key, target = t, when = vim.fn.getftime(path),
+        open = #require("purr.comments").open_list(r.comments),
+        worktree = vim.uv.fs_stat(M.worktree(top, key) .. "/.git") ~= nil })
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.when ~= b.when then return a.when > b.when end
+    return a.key < b.key
+  end)
+  return out
+end
+
+--- One line for a review in the list (pure).
+function M.label(e)
+  local t = e.target
+  local name
+  if t.kind == "pr" then
+    name = ("#%s %s"):format(t.number, t.title or "")
+  elseif t.kind == "branch" then
+    name = t.branch or e.key
+  else
+    name = "uncommitted changes"
+  end
+  local parts = { vim.trim(name), ("%d open comment%s"):format(e.open, e.open == 1 and "" or "s") }
+  if t.kind == "pr" and t.state and t.state ~= "open" then table.insert(parts, t.state) end
+  if e.worktree then table.insert(parts, "worktree") end
+  return table.concat(parts, " · ")
+end
+
+--- Delete `.purr/<key>`, its worktree included. Returns true if there was
+--- something to delete.
 function M.clean(top, key)
   local d = M.dir(top, key)
   if vim.fn.isdirectory(d) == 0 then return false end
+  require("purr.git").remove_worktree(top, M.worktree(top, key))
   vim.fn.delete(d, "rf")
   return true
 end

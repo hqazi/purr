@@ -22,6 +22,9 @@ M.defaults = {
   },
   -- Keys in the chat.
   keys = { cancel = "<C-c>" },
+  -- Review a PR or branch that isn't checked out in a worktree of its own
+  -- (.purr/<key>/wt), in a tab page of its own. false: read-only buffers.
+  worktree = true,
   -- Width of the Purr panel.
   panel_width = 70,
   -- Chats: the cheap model, the stronger one (<localleader>A, :Purr ask!), the CLI.
@@ -31,11 +34,11 @@ M.defaults = {
 }
 M.config = vim.deepcopy(M.defaults)
 
---- The open review: { top, target, files, warnings, args, review, model, from_disk } or nil.
+--- The open review: { top, home, target, files, warnings, args, review, model, from_disk } or nil.
 M.session = nil
 
 M.subcommands = { "next", "prev", "viewed", "overlay", "layout", "comment", "ask", "overview", "panel", "close",
-  "refresh", "clean", "comments", "submit", "chat", "threads", "collapse" }
+  "refresh", "clean", "comments", "submit", "chat", "threads", "collapse", "reviews" }
 
 function M.setup(opts)
   M.config = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts or {})
@@ -48,35 +51,50 @@ M.notify = notify
 
 --- Resolve `words` (a target, §3) in `cwd`, add the exclude entry, write
 --- target.json and compute the diff. Returns
---- { top, target, files, sections, warnings, guide, guide_result } or nil and
---- an error. `files` are in review order (guide.order); `sections` is
+--- { top, home, target, files, sections, warnings, guide, guide_result } or nil and
+--- an error. `top` is where the code is, `home` the checkout that holds
+--- `.purr/` (the same unless the review has a worktree). `files` are in review order (guide.order); `sections` is
 --- guide.sections over them (nil without guide sections; guide.steps(sections)
 --- is the section-hunk reading order); `guide` is nil when absent or invalid,
 --- `guide_result` its { errors, warnings }. No UI.
 function M.prepare(cwd, words)
-  local top, err = git.toplevel(cwd)
-  if not top then return nil, "not in a git checkout" end
+  local here = git.toplevel(cwd)
+  if not here then return nil, "not in a git checkout" end
+  local home, wkey = store.home(here)
+  -- `:Purr` in a review's worktree reopens that review
+  if wkey and #(words or {}) == 0 then
+    local saved = store.read_target(home, wkey)
+    if saved then words = target.words(saved) end
+  end
   local spec, perr = target.parse(words or {})
   if not spec then return nil, perr end
-  local ok, xerr = store.ensure_exclude(top)
+  local ok, xerr = store.ensure_exclude(home)
   if not ok then return nil, xerr end
-  local t, warnings = target.resolve(top, spec)
+  local t, warnings = target.resolve(home, spec)
   if not t then return nil, warnings end
+  local top = home
+  if M.config.worktree and target.needs_worktree(home, t) then
+    top = store.worktree(home, t.key)
+    local wok, werr = git.worktree(home, top, t.headOid)
+    if not wok then return nil, werr end
+    if werr then table.insert(warnings, werr) end
+    t.worktree = top
+  end
   local files, derr = git.diff(top, t.base, t.head)
   if not files then return nil, derr end
-  local wok, werr = store.write_target(top, t)
+  local wok, werr = store.write_target(home, t)
   if not wok then return nil, werr end
   local guide = require("purr.guide")
-  local g, gres = guide.load(top, t, files)
+  local g, gres = guide.load(home, t, files)
   files = guide.order(g, files)
-  return { top = top, target = t, files = files, sections = guide.sections(g, files), warnings = warnings,
+  return { top = top, home = home, target = t, files = files, sections = guide.sections(g, files), warnings = warnings,
     guide = g, guide_result = gres }
 end
 
 --- Fill in the review, the viewed marks (model), from_disk and the chats.
 local function load(s)
   local t = s.target
-  s.review = store.read_review(s.top, t.key) or { viewed = {}, comments = {}, dismissed = {} }
+  s.review = store.read_review(s.home, t.key) or { viewed = {}, comments = {}, dismissed = {} }
   s.model = model.build(s.files, s.review.viewed)
   s.from_disk = not t.head or git.rev_parse(s.top, "HEAD") == (t.headOid or git.rev_parse(s.top, t.head))
   require("purr.ask").load(s)
@@ -90,6 +108,8 @@ function M.open(words, cwd)
   words = words or {}
   local ov = require("purr.overlay")
   if M.session and #words == 0 and not cwd then
+    local tab = M.session.tab
+    if tab and vim.api.nvim_tabpage_is_valid(tab) then vim.api.nvim_set_current_tabpage(tab) end
     ov.open_file(ov.current() or ov.order(M.session)[1])
     return M.session
   end
@@ -101,6 +121,13 @@ function M.open(words, cwd)
   if #s.files == 0 then return notify(("no changes for %s"):format(s.target.key)) end
   M.close()
   M.session = s
+  if s.top ~= s.home then
+    -- a worktree review gets a tab page whose directory is the worktree, so
+    -- pickers, :grep and the LSP see the reviewed code
+    vim.cmd("tabnew")
+    vim.cmd("tcd " .. vim.fn.fnameescape(s.top))
+    s.tab = vim.api.nvim_get_current_tabpage()
+  end
   load(s)
   ov.start(s)
   require("purr.panel").open(s, "files")
@@ -149,52 +176,101 @@ end
 --- Toggle file `i` (index into session.files) viewed. Returns true when it is now viewed.
 function M.set_viewed(i)
   local s = M.session
-  local review = store.read_review(s.top, s.target.key) or s.review
+  local review = store.read_review(s.home, s.target.key) or s.review
   local e = s.model.files[i]
   local mark = e.viewed ~= "viewed"
   review.viewed[e.file.path] = mark and e.hash or nil
-  local ok, err = store.write_review(s.top, s.target.key, review)
+  local ok, err = store.write_review(s.home, s.target.key, review)
   if not ok then notify(err, vim.log.levels.ERROR) end
   M.review_changed(review)
   return mark
 end
 
---- :Purr close: end the session (overlays, file keys, side-by-side window, panel).
+--- :Purr close: end the session (overlays, file keys, side-by-side window,
+--- panel, and a worktree review's tab page).
 function M.close()
+  local tab = M.session and M.session.tab
   require("purr.ask").stop()
   require("purr.overlay").stop()
   require("purr.panel").close()
   M.session = nil
+  if tab and vim.api.nvim_tabpage_is_valid(tab) then
+    if #vim.api.nvim_list_tabpages() == 1 then vim.cmd("tabnew") end
+    vim.cmd("tabclose " .. vim.api.nvim_tabpage_get_number(tab))
+  end
+end
+
+--- The review `:Purr clean` / `:Purr comments` act on: the open one, else the
+--- worktree's own review, else what `:Purr` would open here. Returns home,
+--- key, top (where the code is), or nil and an error.
+local function here()
+  local s = M.session
+  if s then return s.home, s.target.key, s.top end
+  local top = git.toplevel(vim.fn.getcwd())
+  if not top then return nil, "not in a git checkout" end
+  local home, key = store.home(top)
+  if not key then
+    local kerr
+    key, kerr = target.key(home, { kind = "auto" })
+    if not key then return nil, kerr or "no target here" end
+  end
+  return home, key, top
 end
 
 function M.clean()
-  local top, key
-  if M.session then
-    top, key = M.session.top, M.session.target.key
-  else
-    top = git.toplevel(vim.fn.getcwd())
-    if not top then return notify("not in a git checkout", vim.log.levels.ERROR) end
-    key = target.key(top, { kind = "auto" })
-    if not key then return notify("no target here", vim.log.levels.ERROR) end
-  end
-  local d = store.dir(top, key)
+  local home, key = here()
+  if not home then return notify(key, vim.log.levels.ERROR) end
+  local d = store.dir(home, key)
   if vim.fn.isdirectory(d) == 0 then return notify("nothing at " .. d) end
   if vim.fn.confirm("Delete " .. d .. "?", "&Yes\n&No", 2) ~= 1 then return end
-  store.clean(top, key)
+  M.remove(home, key)
   notify("removed " .. d)
+end
+
+--- Remove review `key` of `home`: its worktree (with the buffers of its files)
+--- and its `.purr/<key>/`. Closes it first when it is the open one.
+function M.remove(home, key)
+  local s = M.session
+  if s and s.home == home and s.target.key == key then M.close() end
+  local wt = store.worktree(home, key) .. "/"
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_get_name(b):sub(1, #wt) == wt then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
+  end
+  return store.clean(home, key)
+end
+
+--- :Purr reviews: pick a review in `.purr/` to open or remove.
+function M.reviews()
+  local home
+  if M.session then
+    home = M.session.home
+  else
+    local top = git.toplevel(vim.fn.getcwd())
+    if not top then return notify("not in a git checkout", vim.log.levels.ERROR) end
+    home = store.home(top)
+  end
+  local list = store.reviews(home)
+  if #list == 0 then return notify("no reviews in " .. store.root(home)) end
+  vim.ui.select(list, { prompt = "purr reviews", format_item = store.label }, function(e)
+    if not e then return end
+    vim.ui.select({ "Open", "Remove" }, { prompt = store.label(e) }, function(action)
+      if action == "Open" then
+        M.open(target.words(e.target), home)
+      elseif action == "Remove" then
+        if vim.fn.confirm(("Remove the review %s (comments, chats%s)?"):format(e.key,
+          e.worktree and ", worktree" or ""), "&Yes\n&No", 2) ~= 1 then return end
+        M.remove(home, e.key)
+        M.notify("removed " .. e.key)
+      end
+    end)
+  end)
 end
 
 --- :Purr comments: the open comments in the quickfix list.
 function M.comments()
-  local top, key
-  if M.session then
-    top, key = M.session.top, M.session.target.key
-  else
-    top = git.toplevel(vim.fn.getcwd())
-    if not top then return notify("not in a git checkout", vim.log.levels.ERROR) end
-    key = target.key(top, { kind = "auto" })
-  end
-  local review = key and store.read_review(top, key)
+  local home, key, top = here()
+  if not home then return notify(key, vim.log.levels.ERROR) end
+  local review = store.read_review(home, key)
   if not review then return notify("no review here", vim.log.levels.ERROR) end
   local items = require("purr.comments").quickfix(top, review)
   if #items == 0 then return notify("no open comments") end
@@ -224,6 +300,8 @@ function M.command(words, o)
     return M.clean()
   elseif sub == "comments" then
     return M.comments()
+  elseif sub == "reviews" then
+    return M.reviews()
   elseif sub == "submit" then
     return require("purr.submit").open()
   elseif sub == "next" or sub == "prev" then

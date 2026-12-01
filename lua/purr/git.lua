@@ -279,6 +279,35 @@ function M.show(cwd, rev, path)
   return lines
 end
 
+--- Make `dir` a detached worktree of `home` at commit `oid`: add it, or move
+--- the one already there. A worktree with local changes stays where it is.
+--- Returns true and maybe a warning, or nil and an error.
+function M.worktree(home, dir, oid)
+  if vim.uv.fs_stat(dir .. "/.git") then
+    local at = M.rev_parse(dir, "HEAD")
+    if at == oid then return true end
+    if M.dirty(dir) then
+      return true, ("the worktree has local changes, so it stays at %s: %s"):format((at or "?"):sub(1, 7), dir)
+    end
+    local _, err = M.run({ "checkout", "--quiet", "--detach", oid }, dir)
+    if err then return nil, err end
+    return true
+  end
+  vim.fn.delete(dir, "rf") -- what is left of a worktree removed by hand
+  M.run({ "worktree", "prune" }, home)
+  vim.fn.mkdir(vim.fn.fnamemodify(dir, ":h"), "p")
+  local _, err = M.run({ "worktree", "add", "--quiet", "--detach", dir, oid }, home)
+  if err then return nil, err end
+  return true
+end
+
+--- Remove the worktree at `dir` (local changes and all), if there is one.
+function M.remove_worktree(home, dir)
+  if vim.uv.fs_stat(dir) then M.run({ "worktree", "remove", "--force", dir }, home) end
+  vim.fn.delete(dir, "rf")
+  M.run({ "worktree", "prune" }, home)
+end
+
 --- The checked-out branch name, or nil when detached.
 function M.current_branch(cwd)
   local out = M.run({ "symbolic-ref", "--quiet", "--short", "HEAD" }, cwd)

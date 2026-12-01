@@ -28,7 +28,7 @@ Requires Neovim >= 0.10 and git; `gh` (logged in) for PRs and posting; the
       (none)            uncommitted changes (staged, unstaged, untracked);
                         on a clean tree, the current branch
       123  #123  owner/repo#123  <PR URL>
-                        a PR (expected to be checked out: `gh pr checkout`)
+                        a PR (|purr-worktree| when it isn't checked out)
       <branch>          a local branch against the default branch
       --base <ref>      override the base of a branch or no-argument review
     Opens the first file in review order in the current window, with the
@@ -36,9 +36,22 @@ Requires Neovim >= 0.10 and git; `gh` (logged in) for PRs and posting; the
     (|purr-overview|) first. With a session open, `:Purr` goes back to the
     current file.
 
+                                                              *purr-worktree*
+A PR or branch whose head isn't the commit checked out is reviewed in a
+detached git worktree at `.purr/<key>/wt` (the PR head is fetched from
+`origin` when missing), in a new tab page whose directory (|:tcd|) is the
+worktree, so pickers, :grep and the LSP see the reviewed code. Your branch
+and uncommitted work stay as they are; no branch is created. `:Purr close`
+closes the tab and keeps the worktree; opening the review again moves it to
+the target's head unless you changed files in it. The worktree has only
+tracked files (no dependencies or build output). `:Purr` and the CLI run
+inside a worktree act on its review. `setup({ worktree = false })` opens
+such targets as read-only buffers instead.
+
 Data lives in `<top>/.purr/<key>/` (`changes`, `branch-<slug>`, `pr-<n>`),
 excluded from git: `target.json`, `review.json`, `comments.md`, `threads/`,
-`diff.patch` (the whole diff, for the chat agent), and `guide.json` if a guide producer wrote one.
+`diff.patch` (the whole diff, for the chat agent), `wt/` (|purr-worktree|),
+and `guide.json` if a guide producer wrote one.
 
 ==============================================================================
 2. Real files                                               *purr-real-files*
@@ -161,9 +174,12 @@ flow step or a comment opens it in the review's code window; q and
 :Purr submit     Post the review to GitHub (PR targets): edit the body,
                 <Tab> cycles Approve / Comment / Request changes.
 :Purr refresh    Re-diff, reload the guide and review.json.
-:Purr clean      Delete `.purr/<key>/` after a confirm.
+:Purr reviews    Pick a review in `.purr/` (title, open comments, merged or
+                closed, worktree), then Open it or Remove it: its worktree,
+                comments and chats, after a confirm.
+:Purr clean      Delete `.purr/<key>/` (and its worktree) after a confirm.
 :Purr close      End the session: overlays and keys off, panel and the
-                side-by-side window closed.
+                side-by-side window closed; a worktree review's tab closed.
 
 ==============================================================================
 5. Comments and agents                                        *purr-comments*
@@ -175,7 +191,7 @@ agent to read. The CLI (`bin/purr`, put it on PATH) runs in the checkout:
   purr validate [target]            validate the guide; errors exit 1
   purr comments [target] [--json]   print the open comments
   purr resolve <id> [note] [--target t]   resolve a comment with a note
-  purr clean [target]               remove .purr/<key>
+  purr clean [target]               remove .purr/<key> and its worktree
 
 A resolved comment shows dimmed with the agent's note under it. The skills in
 `skills/` (`purr-guide`, `purr-address`) drive this from Claude Code; any
@@ -202,6 +218,7 @@ format is in `docs/agents.md` in the purr repository; check a guide with
     keys = { cancel = "<C-c>" },           -- stop a chat answer
     panel_width = 70,
     model = "sonnet", strong_model = "opus", claude = "claude",
+    worktree = true,                       -- |purr-worktree|
   })
 <
 setup() is optional.

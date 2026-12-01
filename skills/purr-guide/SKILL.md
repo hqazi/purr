@@ -31,12 +31,13 @@ branch name, or a PR (`123`, `#123`, `owner/repo#123`, a PR URL).
    - a branch: `git diff <default>...<branch>` (`<default>` is `origin/HEAD`,
      else `main`, else `master`); `git log <default>..<branch>` for intent;
    - a PR: `gh pr view <n> --json title,body,baseRefName,headRefOid` and
-     `gh pr diff <n>`. The PR should be checked out (`gh pr checkout <n>`);
-     if it is not, say so and stop.
+     `gh pr diff <n>`.
    Then read the files at head around the hunks and follow callers, callees
-   and tests outside the diff where it matters. Line numbers are those of the
-   head files (on disk for changes, a checked-out branch or PR); base-side
-   lines are those of the base version.
+   and tests outside the diff where it matters: on disk when the head is
+   checked out, else in `<that dir>/wt/` if purr made a worktree, else with
+   `git show <head>:<path>` (if `git cat-file -e <headRefOid>` fails, run
+   `git fetch origin pull/<n>/head` first). Line numbers are those of the head files; base-side lines are
+   those of the base version.
 3. **Write `guide.json`** in the shape below.
 4. **Validate.** `purr validate <target>`. Fix every `error:` and run it again
    until it prints `ok`. Fix warnings that point at a real mistake (a field

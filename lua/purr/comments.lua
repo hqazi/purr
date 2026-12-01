@@ -362,7 +362,7 @@ end
 --- Reload review.json, apply `fn(review)`, save and redraw.
 --- `st` is { session, review }.
 local function change(st, fn)
-  local t, top = st.session.target, st.session.top
+  local t, top = st.session.target, st.session.home
   local review = store.read_review(top, t.key) or st.review
   fn(review)
   st.review = review
