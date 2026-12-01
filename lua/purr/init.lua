@@ -84,7 +84,7 @@ end
 
 --- :Purr [target]: resolve (in `cwd`, default the current directory) and start
 --- the session: overlay on, the panel on the right, the first file in review
---- order in the current window. `:Purr` with a session open goes back to the
+--- order in the current window; for a PR, the overview in its tab on top. `:Purr` with a session open goes back to the
 --- current file.
 function M.open(words, cwd)
   words = words or {}
@@ -103,8 +103,9 @@ function M.open(words, cwd)
   M.session = s
   load(s)
   ov.start(s)
-  require("purr.panel").open(s, s.target.kind == "pr" and "overview" or "files")
+  require("purr.panel").open(s, "files")
   if s.sections then ov.open_step(1) else ov.open_file(ov.order(s)[1]) end
+  if s.target.kind == "pr" then require("purr.overview").show() end
   return s
 end
 
@@ -236,7 +237,7 @@ function M.command(words, o)
   elseif sub == "panel" then
     return require("purr.panel").toggle(words[2])
   elseif sub == "overview" then
-    return require("purr.panel").show("overview")
+    return require("purr.overview").toggle()
   elseif sub == "comment" then
     local ranged = (o.range or 0) > 0
     if o.bang then return ov.comment(nil, nil, true) end
@@ -259,7 +260,7 @@ end
 --- `panel`, layouts after `layout`.
 function M.complete(lead, line)
   local function starting(items) return vim.tbl_filter(function(i) return i:find(lead, 1, true) == 1 end, items) end
-  if line and line:match("Purr!?%s+panel%s+%S*$") then return starting({ "files", "overview", "chat" }) end
+  if line and line:match("Purr!?%s+panel%s+%S*$") then return starting(require("purr.panel").views) end
   if line and line:match("Purr!?%s+layout%s+%S*$") then return starting(require("purr.overlay").layouts) end
   local items = vim.list_extend({ "--base" }, M.subcommands)
   local out = git.run({ "for-each-ref", "--format=%(refname:short)", "refs/heads" }, vim.fn.getcwd())

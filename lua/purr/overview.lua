@@ -1,11 +1,15 @@
 -- The overview: a header for the target, the guide's sections, the PR
 -- description with markdown highlighting or the commit subjects, then the
--- comments. Shown in the Purr panel's overview view.
+-- comments. A dashboard in a tab page of its own; <localleader>o goes back
+-- and forth between it and the review. The buffer is the panel's (pst.overview).
 local git = require("purr.git")
 
 local M = {}
 
 local ns = vim.api.nvim_create_namespace("purr.overview")
+
+--- The overview is laid out in at most this many columns, however wide the tab.
+M.max_width = 100
 
 local function short(oid) return oid and oid:sub(1, 7) or "?" end
 
@@ -115,7 +119,7 @@ function M.ai(st, o, add)
   if g.by then dim(#"AI OVERVIEW", #o.lines[#o.lines]) end
   -- prose wraps to the window (at most 76 columns), not Neovim's soft wrap,
   -- which would break a pre-wrapped line again in a narrow window
-  local function fit(indent) return math.max(20, math.min(78, o.width) - indent) end
+  local function fit(indent) return math.max(20, math.min(M.max_width - 2, o.width) - indent) end
   for _, l in ipairs(wrap(g.summary, fit(2))) do add("  " .. l) end
   if g.diagram then
     add("")
@@ -223,7 +227,7 @@ local function right(buf, w, l, text)
   local area = 80
   if w then
     local info = vim.fn.getwininfo(w)[1]
-    area = vim.api.nvim_win_get_width(w) - (info and info.textoff or 0)
+    area = math.min(M.max_width, vim.api.nvim_win_get_width(w) - (info and info.textoff or 0))
   end
   local line = vim.api.nvim_buf_get_lines(buf, l, l + 1, false)[1] or ""
   local col = area - width - 1
@@ -273,8 +277,9 @@ local shown = setmetatable({}, { __mode = "v" })
 function M.render(st)
   require("purr.comments").set_hl()
   local ov = st.overview
-  local w = vim.fn.bufwinid(ov.buf)
-  local rw = w and w > 0 and vim.api.nvim_win_get_buf(w) == ov.buf and w or nil
+  -- the overview's window, in whichever tab page
+  local w = vim.fn.win_findbuf(ov.buf)[1] or -1
+  local rw = w > 0 and w or nil
   ov.width = rw and vim.api.nvim_win_get_width(rw) - ((vim.fn.getwininfo(rw)[1] or {}).textoff or 0) or nil
   shown[ov.buf] = st
   local o = M.build(st, ov.width)
@@ -309,6 +314,116 @@ end
 function M.foldtext()
   return { { "DESCRIPTION", "PurrOverviewSection" },
     { ("  ▸ %d lines, <CR> to open"):format(vim.v.foldend - vim.v.foldstart), "PurrOverviewDim" } }
+end
+
+-- The tab page -------------------------------------------------------------------
+
+--- { tab, review_tab }: the overview's tab page and the review's.
+M.tabs = {}
+
+local function pst() local p = require("purr.panel").state; return p and p.pst end
+local function tab_ok(t) return t and vim.api.nvim_tabpage_is_valid(t) end
+
+--- Is the overview's tab the current one?
+function M.shown()
+  return tab_ok(M.tabs.tab) and vim.api.nvim_get_current_tabpage() == M.tabs.tab
+end
+
+local win_opts = {
+  number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", list = false, spell = false,
+  cursorline = true, statuscolumn = "  ", fillchars = "eob: ,fold: ", wrap = true, linebreak = true,
+  breakindent = true, breakindentopt = "shift:2", conceallevel = 0,
+}
+
+--- Show the overview in its tab page (opened the first time), cursor on top.
+function M.show()
+  local st = pst()
+  if not st then return end
+  if not M.shown() then
+    M.tabs.review_tab = vim.api.nvim_get_current_tabpage()
+    if tab_ok(M.tabs.tab) then
+      vim.api.nvim_set_current_tabpage(M.tabs.tab)
+    else
+      vim.cmd("tab sbuffer " .. st.overview.buf)
+      M.tabs.tab = vim.api.nvim_get_current_tabpage()
+    end
+  end
+  local w = vim.api.nvim_get_current_win()
+  if vim.api.nvim_win_get_buf(w) ~= st.overview.buf then vim.api.nvim_win_set_buf(w, st.overview.buf) end
+  for k, v in pairs(win_opts) do vim.api.nvim_set_option_value(k, v, { scope = "local", win = w }) end
+  M.render(st)
+  pcall(vim.api.nvim_win_set_cursor, w, { 1, 0 })
+end
+
+--- Back to the review's tab page, if the overview's is the current one.
+function M.leave()
+  if not M.shown() then return end
+  if tab_ok(M.tabs.review_tab) and M.tabs.review_tab ~= M.tabs.tab then
+    vim.api.nvim_set_current_tabpage(M.tabs.review_tab)
+  else
+    vim.cmd("tabprevious")
+  end
+end
+
+--- <localleader>o, :Purr overview: the overview, or back to the review.
+function M.toggle()
+  if M.shown() then return M.leave() end
+  M.show()
+end
+
+--- Close the overview's tab page (the session ended).
+function M.close()
+  local t = M.tabs.tab
+  if M.shown() then M.leave() end
+  M.tabs = {}
+  if tab_ok(t) and #vim.api.nvim_list_tabpages() > 1 then
+    pcall(vim.cmd, "tabclose " .. vim.api.nvim_tabpage_get_number(t))
+  end
+end
+
+--- <CR> in the overview: a comment line opens its file at the line, a
+--- section its first hunk, a file or finding/flow line the file, each in
+--- the review's tab page; on the DESCRIPTION fold, toggle it.
+function M.enter()
+  local st = pst()
+  if not st then return end
+  local ov = require("purr.overlay")
+  local c = st.overview.content or {}
+  local l = vim.api.nvim_win_get_cursor(0)[1]
+  local id = (c.comments or {})[l]
+  local j = (c.jumps or {})[l]
+  if not (id or j) then
+    if c.desc and l >= c.desc[1] and l <= c.desc[2] then vim.cmd("silent! normal! za") end
+    return
+  end
+  M.leave()
+  if j and j.section then return ov.open_section(j.section) end
+  if j and j.index then return ov.open_file(j.index) end
+  if j and j.file then
+    for i, f in ipairs(st.session.files) do
+      if f.path == j.file or f.old_path == j.file then
+        return ov.open_file(i, (j.side ~= "base" and f.status ~= "deleted") and j.line or nil)
+      end
+    end
+    return
+  end
+  for _, cm in ipairs(st.review.comments) do
+    if cm.id == id then
+      for i, f in ipairs(st.session.files) do
+        if f.path == cm.file then return ov.open_file(i, (not cm.fileLevel) and (cm.endLine or cm.line) or nil) end
+      end
+    end
+  end
+end
+
+--- The overview buffer's keys: <CR> opens the item, q and the overview key go back to the review.
+function M.map_keys(buf)
+  local function map(lhs, fn, desc)
+    if lhs and lhs ~= "" then vim.keymap.set("n", lhs, fn, { buffer = buf, nowait = true, desc = "purr: " .. desc }) end
+  end
+  map("<CR>", M.enter, "open the item")
+  map("q", M.leave, "back to the review")
+  map(require("purr").config.file_keys.overview, M.leave, "back to the review")
 end
 
 --- Windows `wins` were resized: rewrap the overviews whose text width changed.

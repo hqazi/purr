@@ -54,9 +54,9 @@ lua/purr/store.lua       .purr paths, exclude entry, target/review/threads I/O
 lua/purr/guide.lua       guide decode + validate (pure), review order, sections, steps
 lua/purr/model.lua       viewed marks: file and section hashes, roll-up (pure)
 lua/purr/overlay.lua     the review view: overlay, side by side, file keys, next/prev/viewed, highlights
-lua/purr/panel.lua       the Purr panel: files / overview / chat views
+lua/purr/panel.lua       the Purr panel: files / comments / chat views
 lua/purr/tree.lua        file / section tree for the panel (build is pure)
-lua/purr/overview.lua    the overview buffer in the panel
+lua/purr/overview.lua    the overview, a dashboard in its own tab page
 lua/purr/comments.lua    comment model (pure), boxes, floats, comments.md
 lua/purr/ask.lua         chats: prompt, claude args, stream parser (pure), UI
 lua/purr/submit.lua      GitHub review: payload (pure), submit buffer, gh api
@@ -84,7 +84,7 @@ where you can.
    threads. The result is `require("purr").session`.
 3. `overlay.start` attaches to every buffer of a changed file
    (`BufWinEnter`/`BufReadPost`) and opens the first file or guide step.
-   `panel` opens on the right.
+   `panel` opens on the right; for a PR, the overview's tab on top.
 4. Any change (a comment, a viewed mark, a dismissed finding) goes through
    `review.json`: re-read it, change it, write it, then
    `init.review_changed(review)` redraws the overlay and the panel. Re-reading first keeps
@@ -129,6 +129,19 @@ whichever applies.
   window (`overlay.code_win`), never the panel, the user's explorer or the
   side-by-side base window. A start screen (snacks dashboard, alpha,
   mini.starter) is replaced rather than split beside.
+
+## The panel and the overview
+
+The panel (one split, right of the code) shows `files`, `comments` or
+`chat`. `comments` is `comments.file_list` (pure) for the current file;
+`panel.follow` redraws it when the current file changes.
+
+The overview is a dashboard, so it gets a tab page of its own rather than
+the narrow panel. The panel still owns its buffer and redraws it with the
+other views; `overview.lua` keeps `{ tab, review_tab }` and switches
+between them. Anything that opens code (`overlay.code_win`, `panel.show`)
+calls `overview.leave()` first, so it always lands in the review's tab.
+Prose wraps to the window, at most `overview.max_width` columns.
 
 ## Side by side
 

@@ -16,6 +16,36 @@ describe("pure", function()
     assert.equal({ "one two", "three", "", "four" }, cm.wrap("one two three\n\nfour", 8))
   end)
 
+  it("file_list: the file's comments and findings in line order, rows to jump to", function()
+    local review = { dismissed = { F2 = true }, comments = {
+      { id = "c1", file = "a.py", line = 9, endLine = 11, type = "issue", body = "Leaks", status = "open" },
+      { id = "c2", file = "a.py", fileLevel = true, type = "note", body = "Overall fine", status = "open" },
+      { id = "c3", file = "b.py", line = 1, type = "note", body = "elsewhere", status = "open" },
+      { id = "c4", file = "a.py", line = 3, side = "base", type = "question", body = "Why?", status = "resolved", reply = "gone" },
+      { id = "c5", file = "a.py", line = 20, type = "issue", body = "from F3", status = "open", finding = "F3" },
+    } }
+    local findings = {
+      { id = "F1", file = "a.py", line = 5, severity = "required", title = "No auth", body = "Check it" },
+      { id = "F2", file = "a.py", line = 30, severity = "nit", title = "Name", body = "Rename" },
+      { id = "F3", file = "a.py", line = 20, severity = "optional", title = "Promoted", body = "x" },
+    }
+    local o = cm.file_list(review, findings, "a.py", 40)
+    assert.equal({
+      "note  file  c2", "  Overall fine", "",
+      "question  L3 base  c4  resolved", "  Why?", "  ↳ gone", "",
+      "required  L5  F1  AI", "  No auth", "  Check it", "",
+      "issue  L9-11  c1", "  Leaks", "",
+      "issue  L20  c5", "  from F3", "",
+      "nit  L30  F2  dismissed", "  Name", "  Rename",
+    }, o.lines)
+    assert.equal(4, o.open)
+    assert.equal({ line = 11, side = "head", id = "c1", finding = false }, o.rows[13])
+    assert.equal({ line = 3, side = "base", id = "c4", finding = false }, o.rows[6])
+    assert.equal({ side = "head", id = "c2", finding = false }, o.rows[1])
+    assert.falsy(o.rows[3])
+    assert.equal({}, cm.file_list(review, findings, "c.py", 40).lines)
+  end)
+
   it("boxes: open with a border, resolved as a dim line and the reply", function()
     local b = cm.box({ id = "c1", type = "issue", body = "Too long a line here", status = "open" }, 22)
     assert.equal(4, #b)
@@ -214,16 +244,33 @@ describe("comments in real files", function()
     assert.equal(vim.fn.readfile(root .. "/tests/golden/comments.md"), md)
   end)
 
-  it("the overview lists the open comments; :Purr comments fills the quickfix list", function()
-    vim.cmd("Purr panel overview")
+  it("the panel's comments view lists the file's comments; <CR> goes to one", function()
+    vim.cmd("Purr panel comments")
     local w = panel.win()
+    local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(w), 0, -1, false)
+    assert.equal({ path, "3 open", "" }, vim.list_slice(lines, 1, 3))
+    local l = vim.fn.index(lines, "issue  L3  c1") + 1
+    assert.truthy(l > 0, vim.inspect(lines))
+    assert.matches("^  Is authz imported", lines[l + 1])
+    vim.api.nvim_set_current_win(w)
+    vim.api.nvim_win_set_cursor(w, { l + 1, 0 })
+    keys("<CR>")
+    assert.equal({ path, auth }, { vim.b.purr_file, vim.api.nvim_win_get_cursor(0)[1] })
+    assert.falsy(panel.is_panel(vim.api.nvim_get_current_win()))
+    vim.cmd("Purr panel files")
+  end)
+
+  it("the overview lists the open comments; :Purr comments fills the quickfix list", function()
+    vim.cmd("Purr overview")
+    local w = vim.api.nvim_get_current_win()
+    assert.truthy(require("purr.overview").shown())
     local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(w), 0, -1, false)
     assert.contains(lines, "YOUR COMMENTS (3 open)")
     assert.contains(lines, "  issue       app/handlers/notebooks.py:3  Is authz imported anywhere else?")
     local l = vim.fn.index(lines, "  issue       app/handlers/notebooks.py:3  Is authz imported anywhere else?") + 1
-    vim.api.nvim_set_current_win(w)
     vim.api.nvim_win_set_cursor(w, { l, 0 })
     keys("<CR>")
+    assert.falsy(require("purr.overview").shown(), "back in the review's tab")
     assert.equal({ path, auth }, { vim.b.purr_file, vim.api.nvim_win_get_cursor(0)[1] })
     vim.cmd("Purr comments")
     local qf = vim.fn.getqflist()

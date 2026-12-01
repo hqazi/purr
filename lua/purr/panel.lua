@@ -1,11 +1,12 @@
 -- The Purr panel: one vertical split right of the real-file layout showing one view at a time — `files` (the review list,
--- tree.lua), `overview` (overview.lua) or `chat` (ask.lua). <Tab> cycles, q hides.
+-- tree.lua), `comments` (the current file's comments and findings) or `chat` (ask.lua). <Tab> cycles, q hides.
+-- It also owns the overview's buffer, which overview.lua shows in a tab of its own.
 local M = {}
 
-M.views = { "files", "overview", "chat" }
+M.views = { "files", "comments", "chat" }
 
 --- { win, view, pst } — pst is what tree.lua and overview.lua render:
---- { session, model, review, tree = { buf, … }, overview = { buf }, chat = { buf } }.
+--- { session, model, review, tree = { buf, … }, comments = { buf, … }, overview = { buf }, chat = { buf } }.
 M.state = nil
 
 local ns = vim.api.nvim_create_namespace("purr.panel")
@@ -17,6 +18,8 @@ local function set_hl()
   vim.api.nvim_set_hl(0, "PurrPanelCurrent", { link = "Visual", default = true })
   vim.api.nvim_set_hl(0, "PurrPanelTab", { link = "StatusLineNC", default = true })
   vim.api.nvim_set_hl(0, "PurrPanelTabActive", { link = "TabLineSel", default = true })
+  vim.api.nvim_set_hl(0, "PurrPanelTitle", { link = "Title", default = true })
+  vim.api.nvim_set_hl(0, "PurrPanelDim", { link = "Comment", default = true })
 end
 
 function M.win()
@@ -59,7 +62,7 @@ local function select()
   local l = vim.api.nvim_win_get_cursor(0)[1]
   local r = t and t.rows[l]
   if not r then return end
-  if r.kind == "overview" then return M.show("overview") end
+  if r.kind == "overview" then return require("purr.overview").show() end
   if r.kind == "dir" then
     pst.tree.collapsed[r.dir] = not pst.tree.collapsed[r.dir] or nil
     M.render()
@@ -69,35 +72,16 @@ local function select()
   if r.kind == "file" then ov().open_file(r.file) end
 end
 
---- <CR> in the overview: a comment line opens its file at the line, a
---- section its first hunk, a file or finding/flow line the file; on the
---- DESCRIPTION fold, toggle it.
-local function overview_enter()
-  local pst = M.state.pst
-  local c = pst.overview.content or {}
-  local l = vim.api.nvim_win_get_cursor(0)[1]
-  local id = (c.comments or {})[l]
-  local j = (c.jumps or {})[l]
-  if j and j.section then return ov().open_section(j.section) end
-  if j and j.index then return ov().open_file(j.index) end
-  if j and j.file then
-    for i, f in ipairs(pst.session.files) do
-      if f.path == j.file or f.old_path == j.file then
-        return ov().open_file(i, (j.side ~= "base" and f.status ~= "deleted") and j.line or nil)
-      end
-    end
-  end
-  if not id then
-    if c.desc and l >= c.desc[1] and l <= c.desc[2] then vim.cmd("silent! normal! za") end
-    return
-  end
-  for _, c in ipairs(pst.review.comments) do
-    if c.id == id then
-      for i, f in ipairs(pst.session.files) do
-        if f.path == c.file then return ov().open_file(i, (not c.fileLevel) and (c.endLine or c.line) or nil) end
-      end
-    end
-  end
+--- <CR> in the comments view: the comment's or finding's line in the code window.
+local function comment_enter()
+  local cv = M.state.pst.comments
+  local r = cv.content and cv.content.rows[vim.api.nvim_win_get_cursor(0)[1]]
+  local s = M.state.pst.session
+  local f = cv.file and s.files[cv.file]
+  if not (r and f) then return end
+  local line = r.line
+  if line and r.side == "base" and f.status ~= "deleted" then line = ov().map_line(f, "base", line) end
+  ov().open_file(cv.file, line, true)
 end
 
 local function new_buf(view)
@@ -106,11 +90,12 @@ local function new_buf(view)
   pcall(vim.api.nvim_buf_set_name, buf, ("purr: %s %s"):format(s.target.key, view))
   vim.bo[buf].bufhidden, vim.bo[buf].modifiable, vim.bo[buf].filetype = "hide", false, "purr-" .. view
   local function map(lhs, fn, desc) vim.keymap.set("n", lhs, fn, { buffer = buf, nowait = true, desc = "purr: " .. desc }) end
+  map("R", function() purr().command({ "refresh" }) end, "refresh")
+  if view == "overview" then require("purr.overview").map_keys(buf); return buf end
   map("<Tab>", M.cycle, "next panel view")
   map("q", M.hide, "hide the panel")
-  map("R", function() purr().command({ "refresh" }) end, "refresh")
   if view == "files" then map("<CR>", select, "open the file") end
-  if view == "overview" then map("<CR>", overview_enter, "open the comment") end
+  if view == "comments" then map("<CR>", comment_enter, "go to the comment") end
   return buf
 end
 
@@ -149,6 +134,7 @@ function M.render()
   pst.tree.counts = counts
   pst.tree.sections = M.sections(s)
   require("purr.tree").render(pst)
+  M.render_comments()
   require("purr.overview").render(pst)
   local cb = pst.chat.buf
   if not vim.b[cb].purr_chat then -- ask.lua sets purr_chat and renders here
@@ -161,6 +147,46 @@ function M.render()
     for _, h in ipairs(hls) do vim.api.nvim_buf_set_extmark(cb, ns, h[1], h[2], { end_col = h[3], hl_group = h[4] }) end
   end
   M.follow()
+end
+
+--- Draw the comments view for the current file (overlay.state.current).
+function M.render_comments()
+  local p = M.state
+  local cv = p and p.pst.comments
+  if not (cv and cv.buf and vim.api.nvim_buf_is_valid(cv.buf)) then return end
+  local s = p.pst.session
+  local i = ov().state and ov().state.current
+  local f = i and s.files[i]
+  local w = M.win()
+  local width = w and p.view == "comments" and vim.api.nvim_win_get_width(w) - 2 or purr().config.panel_width - 2
+  local cm = require("purr.comments")
+  cm.set_hl()
+  local lines, hls
+  if f then
+    local o = cm.file_list(s.review, s.guide and s.guide.findings, f.path, width)
+    local head = { f.path, #o.lines == 0 and "No comments on this file yet" or ("%d open"):format(o.open), "" }
+    lines, hls = vim.list_extend(head, o.lines), { { 0, 0, #f.path, "PurrPanelTitle" }, { 1, 0, #head[2], "PurrPanelDim" } }
+    if #o.lines == 0 then
+      local fk = purr().config.file_keys
+      vim.list_extend(lines, { ("  %s  comment on the line or selection"):format(fk.comment),
+        ("  %s  comment on the file"):format(fk.comment_file) })
+      table.insert(hls, { 3, 0, #lines[4], "PurrPanelDim" })
+      table.insert(hls, { 4, 0, #lines[5], "PurrPanelDim" })
+    end
+    for _, h in ipairs(o.hls) do table.insert(hls, { h[1] + 3, h[2], h[3], h[4] }) end
+    cv.content = { rows = {} }
+    for l, r in pairs(o.rows) do cv.content.rows[l + 3] = r end
+  else
+    lines, hls, cv.content = { "No file open" }, { { 0, 0, 12, "PurrPanelDim" } }, { rows = {} }
+  end
+  cv.file = i
+  vim.bo[cv.buf].modifiable = true
+  vim.api.nvim_buf_set_lines(cv.buf, 0, -1, false, lines)
+  vim.bo[cv.buf].modifiable = false
+  vim.api.nvim_buf_clear_namespace(cv.buf, ns, 0, -1)
+  for _, h in ipairs(hls) do
+    vim.api.nvim_buf_set_extmark(cv.buf, ns, h[1], h[2], { end_col = h[3], hl_group = h[4] })
+  end
 end
 
 --- The guide's sections for tree.build ({ sec, viewed }), or nil without sections.
@@ -179,6 +205,7 @@ function M.follow()
   local p = M.state
   local st = ov().state
   if not (p and st) then return end
+  if p.pst.comments.file ~= st.current then M.render_comments() end
   local t = p.pst.tree.layout
   vim.api.nvim_buf_clear_namespace(p.pst.tree.buf, ns, 0, -1)
   if not t then return end
@@ -201,6 +228,7 @@ function M.show(view)
   if not p then return end
   view = view or p.view
   p.view = view
+  require("purr.overview").leave()
   local buf = p.pst[view == "files" and "tree" or view].buf
   local w = M.win()
   if not w then
@@ -215,7 +243,6 @@ function M.show(view)
   vim.api.nvim_win_set_width(w, purr().config.panel_width)
   M.render()
   if view == "chat" then require("purr.ask").on_show() end
-  if view == "overview" then pcall(vim.api.nvim_win_set_cursor, w, { 1, 0 }) end
   -- not headless: Neovim 0.12 aborts redrawing past column 80 without a UI
   if #vim.api.nvim_list_uis() > 0 then vim.cmd("redrawstatus!") end
 end
@@ -238,14 +265,15 @@ function M.cycle()
 end
 
 --- :Purr panel [view]: with a view, show it (hide if it is already shown);
---- without, show / hide the panel.
+--- without, show / hide the panel. From the overview, back to the review with it shown.
 function M.toggle(view)
   local p = M.state
   if not p then return end
   if view and not vim.tbl_contains(M.views, view) then
-    return purr().notify("panel views: files, overview, chat", vim.log.levels.WARN)
+    return purr().notify("panel views: " .. table.concat(M.views, ", "), vim.log.levels.WARN)
   end
-  if M.win() and (not view or view == p.view) then return M.hide() end
+  -- from the overview's tab the panel isn't in sight: show it
+  if M.win() and (not view or view == p.view) and not require("purr.overview").shown() then return M.hide() end
   M.show(view)
 end
 
@@ -254,9 +282,10 @@ function M.open(s, view)
   set_hl()
   M.close()
   M.state = { view = view, pst = { session = s, model = s.model, review = s.review,
-    tree = { collapsed = {}, counts = {} }, overview = {}, chat = {} } }
+    tree = { collapsed = {}, counts = {} }, comments = {}, overview = {}, chat = {} } }
   local pst = M.state.pst
-  pst.tree.buf, pst.overview.buf, pst.chat.buf = new_buf("files"), new_buf("overview"), new_buf("chat")
+  pst.tree.buf, pst.comments.buf, pst.overview.buf, pst.chat.buf =
+    new_buf("files"), new_buf("comments"), new_buf("overview"), new_buf("chat")
   M.show(view)
 end
 
@@ -264,8 +293,9 @@ function M.close()
   local p = M.state
   if not p then return end
   M.hide()
+  require("purr.overview").close()
   M.state = nil
-  for _, k in ipairs({ "tree", "overview", "chat" }) do
+  for _, k in ipairs({ "tree", "comments", "overview", "chat" }) do
     local b = p.pst[k].buf
     if b and vim.api.nvim_buf_is_valid(b) then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
   end

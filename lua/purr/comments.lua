@@ -103,6 +103,62 @@ function M.wrap(text, width)
   return out
 end
 
+--- The panel's comments view for file `path`: your comments on it and the
+--- guide's findings (`findings`, a list) on it, in line order, file-level
+--- first; promoted findings show as their comment. Body wrapped to `width`.
+--- Returns { lines, hls = { { line, s, e, group } }, rows, open }:
+---   rows[l] = { line, side, id, finding = true? } for every line of an item.
+function M.file_list(review, findings, path, width)
+  width = math.max(20, width or 60)
+  local items = {}
+  for _, c in ipairs(review.comments or {}) do
+    if c.file == path then table.insert(items, { c = c, at = c.fileLevel and 0 or (c.line or 0) }) end
+  end
+  for _, f in ipairs(findings or {}) do
+    local state = f.file == path and M.finding_state(review, f)
+    if state == "open" or state == "dismissed" then table.insert(items, { f = f, state = state, at = f.line or 0 }) end
+  end
+  table.sort(items, function(a, b)
+    if a.at ~= b.at then return a.at < b.at end
+    return (a.c and 0 or 1) < (b.c and 0 or 1)
+  end)
+  local o = { lines = {}, hls = {}, rows = {}, open = 0 }
+  local function add(text, row, group, s, e)
+    table.insert(o.lines, text)
+    o.rows[#o.lines] = row
+    if group then table.insert(o.hls, { #o.lines - 1, s or 0, e or #text, group }) end
+  end
+  local function loc(x)
+    if x.fileLevel then return "file" end
+    local s = "L" .. x.line .. ((x.endLine and x.endLine ~= x.line) and ("-" .. x.endLine) or "")
+    return x.side == "base" and (s .. " base") or s
+  end
+  for k, it in ipairs(items) do
+    if k > 1 then add("") end
+    local x = it.c or it.f
+    local row = { line = (not x.fileLevel) and (x.endLine or x.line) or nil, side = x.side or "head", id = x.id,
+      finding = it.f ~= nil }
+    local done = (it.c and it.c.status == "resolved") or it.state == "dismissed"
+    if not done then o.open = o.open + 1 end
+    local kind = it.c and it.c.type or it.f.severity
+    local where = loc(x)
+    local head = ("%s  %s  %s"):format(kind, where, x.id)
+    local tail = it.c and (done and "  resolved" or "") or ("  " .. (done and "dismissed" or "AI"))
+    add(head .. tail, row, done and "PurrCommentDim" or (it.c and "PurrCommentType_" .. kind or "PurrFinding_" .. kind), 0, #kind)
+    table.insert(o.hls, { #o.lines - 1, #kind, #o.lines[#o.lines], "PurrCommentDim" })
+    if it.f then
+      for _, l in ipairs(M.wrap(it.f.title, width - 2)) do add("  " .. l, row, done and "PurrCommentDim" or "PurrFindingTitle") end
+    end
+    local body = M.wrap(x.body, width - 2)
+    if #body > 4 then body = { unpack(body, 1, 4) }; body[4] = vim.fn.strcharpart(body[4], 0, width - 3) .. "…" end
+    for _, l in ipairs(body) do add("  " .. l, row, done and "PurrCommentDim" or nil) end
+    if it.c and it.c.reply then
+      for _, l in ipairs(M.wrap("↳ " .. it.c.reply, width - 2)) do add("  " .. l, row, "PurrCommentReply") end
+    end
+  end
+  return o
+end
+
 --- One collapsed box line: "▸ <head>  <text>", cut to `width`.
 local function folded(head, head_hl, text, width)
   local h = "▸ " .. head

@@ -32,8 +32,9 @@ Requires Neovim >= 0.10 and git; `gh` (logged in) for PRs and posting; the
       <branch>          a local branch against the default branch
       --base <ref>      override the base of a branch or no-argument review
     Opens the first file in review order in the current window, with the
-    overlay on, and the Purr panel on the right (`files`; `overview` for a
-    PR). With a session open, `:Purr` goes back to the current file.
+    overlay on, and the Purr panel on the right; a PR opens on the overview
+    (|purr-overview|) first. With a session open, `:Purr` goes back to the
+    current file.
 
 Data lives in `<top>/.purr/<key>/` (`changes`, `branch-<slug>`, `pr-<n>`),
 excluded from git: `target.json`, `review.json`, `comments.md`, `threads/`,
@@ -91,7 +92,7 @@ your own mappings of the same keys there until `:Purr close`
   <localleader>H    collapse all boxes (expand them when all are collapsed)
   <localleader>a    ask Claude about the line or selection
   <localleader>A    same, with the stronger model
-  <localleader>o    the Overview in the panel
+  <localleader>o    the overview in its own tab, or back to the review
   <localleader><Tab> show / hide the Purr panel
 
 A comment on a real line anchors to the head side; on a removed (virtual)
@@ -106,21 +107,30 @@ and x dismisses it; a asks Claude about it; q closes.
 3. The Purr panel                                                 *purr-panel*
 
 One split on the right (`panel_width`, `winfixwidth`) with one view at a
-time; its statusline shows `files overview chat`.
+time; its statusline shows `files comments chat`.
 
   files      the review list in review order: status letter, ✓ viewed,
              comment/finding counts, the current file highlighted. With guide
              sections: the sections under "To read" / "Skim or trust", each
              with its files, the current section highlighted. <CR> opens the
              file, or the section's first hunk, in the middle window.
-  overview   the Overview: target header, AI overview, decisions, findings,
-             flows, the sections (TO READ / SKIM OR TRUST), the description
-             (folded with a guide) and your open comments. <CR> on a section,
-             a finding, a flow step or a comment opens it in the code window.
+  comments   the current file's comments (resolved ones dim, with the reply)
+             and AI findings (dismissed ones dim), in line order, file
+             comments first. It follows the file in the code window. <CR>
+             goes to the line of the one under the cursor.
   chat       the chat with Claude (|purr-chat|).
 
 In the panel <Tab> cycles the views, q hides it, R refreshes. In the chat
 <C-c> stops the running answer.
+
+                                                               *purr-overview*
+The overview is a dashboard of the whole review in a tab page of its own:
+target header, AI overview, decisions, findings, flows, the sections (TO
+READ / SKIM OR TRUST), the description (folded with a guide) and your open
+comments, laid out in at most 100 columns. <localleader>o or :Purr overview
+switches between it and the review. In it, <CR> on a section, a finding, a
+flow step or a comment opens it in the review's code window; q and
+<localleader>o go back; R refreshes. :Purr close closes its tab.
 
 ==============================================================================
 4. Commands                                                   *purr-commands*
@@ -141,8 +151,8 @@ In the panel <Tab> cycles the views, q hides it, R refreshes. In the chat
     <C-c> stops. A fresh read-only `claude -p` per thread, `--resume` after.
 :Purr chat       Show / hide the chat in the panel.
 :Purr threads    The chats in the quickfix list.
-:Purr overview   The Overview in the panel.
-:Purr panel [files|overview|chat]   Show that view, or show / hide the panel.
+:Purr overview   The overview in its own tab, or back to the review.
+:Purr panel [files|comments|chat]   Show that view, or show / hide the panel.
 :Purr collapse[!]                                             *:Purr-collapse*
     Collapse the comment, finding and guide section boxes on the line to one
     line each, or expand them when they are collapsed; ! does it for every box.

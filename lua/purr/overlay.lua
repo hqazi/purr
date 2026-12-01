@@ -431,6 +431,7 @@ end
 --- an explorer); a new split only when there is none.
 function M.code_win()
   local st = M.state
+  require("purr.overview").leave() -- the code is in the review's tab
   local cur = vim.api.nvim_get_current_win()
   if eligible(cur) then st.code_win = cur; return cur end
   if st.code_win and eligible(st.code_win) and vim.api.nvim_win_get_tabpage(st.code_win) == vim.api.nvim_get_current_tabpage() then
@@ -873,7 +874,7 @@ M.key_actions = {
   comment_file = function() M.comment(nil, nil, true) end,
   ask = function() purr().command({ "ask" }) end,
   ask_strong = function() purr().command({ "ask" }, { bang = true }) end,
-  overview = function() require("purr.panel").show("overview") end,
+  overview = function() require("purr.overview").toggle() end,
   layout = function() M.set_layout() end,
   panel = function() require("purr.panel").toggle() end,
   collapse = function() M.collapse(false) end,

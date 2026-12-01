@@ -267,8 +267,8 @@ describe("the demo guide in real files", function()
   end)
 
   it("shows the AI sections in the overview; <CR> on a finding opens its line", function()
-    vim.cmd("Purr panel overview")
-    local w = panel.win()
+    vim.cmd("Purr overview")
+    local w = vim.api.nvim_get_current_win()
     local o = lines(vim.api.nvim_win_get_buf(w))
     for _, want in ipairs({ "AI OVERVIEW  by claude-sonnet / demo fixture", "DECISIONS FOR YOU", "FINDINGS (5)", "FLOW  GET /notebooks/{id} · one read, authorised by membership",
       "TO READ", "SKIM OR TRUST", "COMMITS (1)" }) do
@@ -276,7 +276,6 @@ describe("the demo guide in real files", function()
     end
     assert.contains(o, "  required  F2  Shared notebooks lose their readers, and the data is dropped  0007_notebook_members.sql:10  (dismissed)")
     assert.contains(o, "  [ ] app/generated/api_types.py  trust")
-    vim.api.nvim_set_current_win(w)
     for l, x in ipairs(o) do
       if x:find("^  optional  F4") then vim.api.nvim_win_set_cursor(w, { l, 0 }) end
     end

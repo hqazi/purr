@@ -100,7 +100,8 @@ ln -s ~/.local/share/nvim/lazy/purr/bin/purr ~/.local/bin/purr
 ```
 
 `:Purr` opens the first changed file in review order with the overlay on,
-and the **Purr panel** on the right. Then:
+and the **Purr panel** on the right. A PR opens on the **overview** first, a
+dashboard in its own tab page; `<localleader>o` goes back and forth. Then:
 
 1. `]]` / `[[` step through the changes, file after file;
    `<localleader>n` / `<localleader>p` step through the files (or through
@@ -124,10 +125,17 @@ To try it without touching a real project, build the demo repo:
 
 The layout is your own explorer on the left, the code in the middle and the
 Purr panel on the right. The panel shows one view at a time: `files` (the
-review list, or the guide's sections), `overview` (the summary, findings,
-PR description and your comments) or `chat`. `<Tab>` cycles the views, `q`
-hides the panel and `<CR>` opens the item under the cursor in the code
-window.
+review list, or the guide's sections), `comments` (the current file's
+comments and AI findings, in line order) or `chat`. `<Tab>` cycles the
+views, `q` hides the panel and `<CR>` opens the item under the cursor in the
+code window: a file, or the line of a comment or finding.
+
+The **overview** is a dashboard of the whole review in a tab page of its
+own: the target, the guide's summary, decisions, findings, flows and
+sections, the PR description or commits, and your open comments.
+`<localleader>o` (or `:Purr overview`) switches between it and the review;
+in the overview `<CR>` opens the item under the cursor in the review and `q`
+goes back.
 
 Keys on changed files, buffer-local while a session is open (they shadow
 your own mappings of the same keys there until `:Purr close`). Most are
@@ -146,8 +154,8 @@ have a `:Purr` subcommand that works from any window:
 | `<CR>` | on a comment or finding box: open its float | |
 | `<localleader>h` / `<localleader>H` | collapse / expand the box nearest the cursor (comment, finding, guide section) / all boxes | `:Purr collapse[!]` |
 | `<localleader>a` / `<localleader>A` | ask Claude (`A`: the stronger model) | `:[range]Purr ask[!]` |
-| `<localleader>o` | the Overview in the panel | `:Purr overview` |
-| `<localleader><Tab>` | show / hide the panel | `:Purr panel [files\|overview\|chat]` |
+| `<localleader>o` | the overview, in its own tab, or back to the review | `:Purr overview` |
+| `<localleader><Tab>` | show / hide the panel | `:Purr panel [files\|comments\|chat]` |
 
 More commands: `:Purr chat` (show or hide the chat), `:Purr threads` (chats
 in the quickfix list), `:Purr comments` (open comments in the quickfix list),
