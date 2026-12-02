@@ -14,6 +14,9 @@ follow [Semantic Versioning](https://semver.org/).
   the read-only buffers. `target.json` records it as `worktree`.
 - `:Purr reviews`: the reviews in `.purr/`, to open again or remove
   (worktree, comments and chats together).
+- The chat history: `H` in the chat lists every chat of the review in the
+  panel; `<CR>` on one opens its lines in the code window and its chat.
+  The key is `keys.history`.
 
 ### Changed
 
