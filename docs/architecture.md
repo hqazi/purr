@@ -212,6 +212,10 @@ lines. A half-typed question is kept when switching threads, and a running
 answer keeps streaming. `H` in the chat swaps the panel window's buffer for
 the history (`ask.history_lines`, one row per thread); the panel's view stays
 `chat`, so `chat_win` checks the window's buffer, not just the view.
+`<CR>` in the chat follows the file reference under the cursor
+(`ask.ref_at`, pure; `ask.open_ref`): a changed file opens as the review
+shows it, any other from the code on disk or, without a worktree, the head
+commit, at the cited line in the code window.
 
 The chat buffer's text is the transcript (`ask.render`): `## You` and
 `## Claude` headers, which `ask.input` reads the question under and `]]`

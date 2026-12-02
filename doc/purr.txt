@@ -134,8 +134,10 @@ time; its statusline shows `files comments chat`.
   chat       the chat with Claude (|purr-chat|).
 
 In the panel <Tab> cycles the views, q hides it, R refreshes. In the chat
-<C-c> stops the running answer and H shows the chat history: every chat
-of the review, one per line. <CR> on one opens its lines in the code window
+<CR> on a file reference (path:line, path:line-end, path#L<line> or a
+path) opens it at that line in the code window; elsewhere <CR> moves down
+as usual. <C-c> stops the running answer and H shows the chat history:
+every chat of the review, one per line. <CR> on one opens its lines in the code window
 and its chat in the panel; H goes back to the chat.
 
                                                                *purr-overview*
