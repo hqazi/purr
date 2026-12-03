@@ -411,6 +411,9 @@ describe("chat in real files", function()
     vim.api.nvim_win_set_cursor(w, { n + 2, 0 })
     vim.api.nvim_feedkeys(vim.keycode("<CR>"), "x", false)
     assert.equal({ w, n + 3 }, { vim.api.nvim_get_current_win(), vim.api.nvim_win_get_cursor(w)[1] })
+    -- scroll back first: Neovim nightly (0.13.0-dev) segfaults in its extmark code when the
+    -- window stays scrolled past lines removed under it and the next chat is drawn
+    vim.api.nvim_win_call(w, function() vim.cmd("normal! gg") end)
     vim.api.nvim_buf_set_lines(b, n, -1, false, {})
     vim.bo[b].modified = false
   end)
