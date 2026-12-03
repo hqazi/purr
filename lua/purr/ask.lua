@@ -33,6 +33,33 @@ function M.where(a)
     a.side == "base" and " (base)" or "")
 end
 
+--- The file reference under byte `col` (0-based) of `line`: `path:line`,
+--- `path:line-end`, `path:line:col`, `path#L<line>` or a bare path with a
+--- `/` or a `.` in it. Returns path and line (nil for a bare path), or nil.
+function M.ref_at(line, col)
+  local init = 1
+  while true do
+    local s, e, path = line:find("([%w_%.%-/~]+)", init)
+    if not s then return nil end
+    init = e + 1
+    path = path:gsub("^%./", "")
+    local n, stop = line:match("^:(%d+)[%-:]?%d*()", e + 1)
+    if not n then n, stop = line:match("^#L(%d+)%-?L?%d*()", e + 1) end
+    if not n then
+      -- a sentence's full stop is not part of the path
+      local trimmed = path:gsub("%.+$", "")
+      e = e - (#path - #trimmed)
+      path = trimmed
+    end
+    local last = (stop or e + 1) - 1
+    if col + 1 >= s and col + 1 <= last then
+      if not path:find("[/.]") or path:find("^[%d.]+$") or not path:find("%w") then return nil end
+      return path, n and tonumber(n)
+    end
+    if s > col + 1 then return nil end
+  end
+end
+
 --- "T<n>" one past the highest id in `list`.
 function M.next_id(list)
   local n = 0
@@ -507,7 +534,48 @@ function M.buf()
   vim.keymap.set("n", "<Tab>", function() require("purr.panel").cycle() end,
     vim.tbl_extend("force", o, { desc = "purr: next panel view" }))
   vim.keymap.set("n", k.history, M.history, vim.tbl_extend("force", o, { desc = "purr: the chat history" }))
+  vim.keymap.set("n", "<CR>", M.follow_ref, vim.tbl_extend("force", o, { desc = "purr: open the file:line under the cursor" }))
   return b
+end
+
+--- Open `path` (relative to the review's code, or absolute in it) at `line`
+--- in the code window: a changed file as the review shows it, any other
+--- from the checkout or the head commit. False when there's no such file.
+function M.open_ref(path, line)
+  local s, ov = session(), require("purr.overlay")
+  if not s then return false end
+  if path:sub(1, #s.top + 1) == s.top .. "/" then path = path:sub(#s.top + 2) end
+  for i, f in ipairs(s.files) do
+    if f.path == path and f.status ~= "deleted" then
+      ov.open_file(i, line, true)
+      return true
+    end
+  end
+  local buf
+  if s.from_disk then
+    if vim.fn.filereadable(s.top .. "/" .. path) == 0 then return false end
+  else
+    local rev = s.target.headOid or s.target.head
+    if not require("purr.git").show(s.top, rev, path) then return false end
+    buf = ov.show_buf(s, rev, path, "head")
+  end
+  local w = ov.code_win()
+  vim.api.nvim_set_current_win(w)
+  vim.cmd("normal! m'")
+  if buf then vim.api.nvim_win_set_buf(w, buf) else vim.cmd("hide edit " .. vim.fn.fnameescape(s.top .. "/" .. path)) end
+  if line then pcall(vim.api.nvim_win_set_cursor, w, { math.max(1, math.min(line, vim.api.nvim_buf_line_count(0))), 0 }) end
+  return true
+end
+
+--- <CR> in the chat: open the file:line under the cursor; elsewhere <CR>
+--- does what it did.
+function M.follow_ref()
+  local l, c = unpack(vim.api.nvim_win_get_cursor(0))
+  local path, line = M.ref_at(vim.api.nvim_buf_get_lines(0, l - 1, l, false)[1] or "", c)
+  if path and M.open_ref(path, line) then return end
+  -- a word like `authz.can_read` is no file: <CR> moves on as usual
+  if path and line then return notify("no file " .. path .. " in the review's code") end
+  vim.cmd("normal! \r")
 end
 
 --- Window options of a window showing the chat: soft-wrapped prose without

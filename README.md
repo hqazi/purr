@@ -194,8 +194,9 @@ remove a review), `:Purr clean` and `:Purr close`.
 In the comment float, `<C-t>` cycles the type and `<C-s>` or `:w` saves. In
 the list float (`<CR>` on a box), `e` edits, `d` deletes and `x` resolves.
 On an AI finding, `p` turns it into your own comment and `x` dismisses it.
-In the chat, `<C-c>` stops a running answer and `H` switches to the chat
-history (every chat in the review, newest last): `<CR>` on one opens its
+In the chat, `<CR>` on a file reference such as `app/authz.py:8` opens
+that file at that line in the code window, `<C-c>` stops a running answer
+and `H` switches to the chat history (every chat in the review, newest last): `<CR>` on one opens its
 lines in the code window and its chat in the panel; `H` goes back.
 
 ![A chat about two selected lines in the Purr panel, next to the file with its AI finding](docs/chat.png)

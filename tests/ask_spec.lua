@@ -131,6 +131,21 @@ describe("ask (pure)", function()
     assert.equal(false, ask.decorations(lines, t)[4].empty)
   end)
 
+  it("finds the file reference under the cursor", function()
+    local l = "returns every row (app/handlers/notebooks.py:28)."
+    local at = l:find("notebooks") - 1
+    assert.equal({ "app/handlers/notebooks.py", 28 }, { ask.ref_at(l, at) })
+    assert.equal({ "app/handlers/notebooks.py", 28 }, { ask.ref_at(l, l:find(":28") + 1) }, "on the line number")
+    assert.equal(nil, ask.ref_at(l, 0), "on a word")
+    assert.equal({ "a/b.lua", 3 }, { ask.ref_at("see `a/b.lua:3-9`", 6) })
+    assert.equal({ "a/b.lua", 3 }, { ask.ref_at("a/b.lua:3:7", 0) })
+    assert.equal({ "a/b.lua", 12 }, { ask.ref_at("./a/b.lua#L12-L14", 2) })
+    assert.equal({ "/x/a.lua", 4 }, { ask.ref_at("/x/a.lua:4", 3) })
+    assert.equal({ "README.md" }, { ask.ref_at("Read README.md.", 6) }, "a bare path, without the full stop")
+    assert.equal(nil, ask.ref_at("version 1.2.3", 9))
+    assert.equal(nil, ask.ref_at("a.lua:3 and more", 10), "past the reference")
+  end)
+
   it("renders a transcript and reads the question under the last You", function()
     local t = { messages = {
       { role = "user", text = "q1" },
@@ -368,6 +383,39 @@ describe("chat in real files", function()
     assert.truthy(ask.history_shown())
     vim.api.nvim_feedkeys("H", "x", false)
     assert.equal(ask.buf(), vim.api.nvim_win_get_buf(w))
+  end)
+
+  it("<CR> on a file:line in the chat opens it in the code window", function()
+    local w = panel.win()
+    vim.api.nvim_set_current_win(w)
+    local b = ask.buf()
+    local lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
+    local l
+    for i, x in ipairs(lines) do if x:find("notebooks.py:28", 1, true) then l = i end end
+    assert.truthy(l, "the answer cites a line")
+    vim.api.nvim_win_set_cursor(w, { l, (lines[l]:find("notebooks.py:28", 1, true)) })
+    vim.api.nvim_feedkeys(vim.keycode("<CR>"), "x", false)
+    local cw = require("purr.overlay").code_win()
+    assert.equal(cw, vim.api.nvim_get_current_win())
+    assert.equal(dir .. "/app/handlers/notebooks.py", vim.fn.resolve(vim.api.nvim_buf_get_name(0)))
+    assert.equal(28, vim.api.nvim_win_get_cursor(cw)[1])
+    -- a file outside the diff, then a line with no reference
+    local n = vim.api.nvim_buf_line_count(b)
+    vim.api.nvim_buf_set_lines(b, n, n, false, { "see README.md:2", "plain words", "" })
+    vim.api.nvim_set_current_win(w)
+    vim.api.nvim_win_set_cursor(w, { n + 1, 5 })
+    vim.api.nvim_feedkeys(vim.keycode("<CR>"), "x", false)
+    assert.equal(dir .. "/README.md", vim.fn.resolve(vim.api.nvim_buf_get_name(0)))
+    assert.equal(2, vim.api.nvim_win_get_cursor(0)[1])
+    vim.api.nvim_set_current_win(w)
+    vim.api.nvim_win_set_cursor(w, { n + 2, 0 })
+    vim.api.nvim_feedkeys(vim.keycode("<CR>"), "x", false)
+    assert.equal({ w, n + 3 }, { vim.api.nvim_get_current_win(), vim.api.nvim_win_get_cursor(w)[1] })
+    -- scroll back first: Neovim nightly (0.13.0-dev) segfaults in its extmark code when the
+    -- window stays scrolled past lines removed under it and the next chat is drawn
+    vim.api.nvim_win_call(w, function() vim.cmd("normal! gg") end)
+    vim.api.nvim_buf_set_lines(b, n, -1, false, {})
+    vim.bo[b].modified = false
   end)
 
   it("history_lines: one row per asked chat, the shown one marked", function()

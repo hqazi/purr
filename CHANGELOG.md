@@ -17,6 +17,8 @@ follow [Semantic Versioning](https://semver.org/).
 - The chat history: `H` in the chat lists every chat of the review in the
   panel; `<CR>` on one opens its lines in the code window and its chat.
   The key is `keys.history`.
+- `<CR>` on a file reference in the chat (`path:line`, `path#L<line>` or a
+  path) opens it at that line in the code window.
 
 ### Changed
 
