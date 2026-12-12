@@ -106,9 +106,8 @@ ln -s ~/.local/share/nvim/lazy/purr/bin/purr ~/.local/bin/purr
 and the **Purr panel** on the right. A PR opens on the **overview** first, a
 dashboard in its own tab page; `<localleader>o` goes back and forth. Then:
 
-1. `]]` / `[[` step through the changes, file after file;
-   `<localleader>n` / `<localleader>p` step through the files (or through
-   the guide's sections).
+1. `]]` / `[[` step through the changes, file after file in review order
+   (with a guide's sections, section hunk after section hunk).
 2. `<localleader>c` comments on the line or the selection; `<localleader>v`
    marks the file viewed and opens the next unviewed one.
 3. `<localleader>a` asks Claude about the line; the answer streams into the
@@ -173,9 +172,8 @@ have a `:Purr` subcommand that works from any window:
 
 | Key | Does | Command |
 |---|---|---|
-| `]]` / `[[` | next / previous change, on into the next / previous file | |
+| `]]` / `[[` | next / previous change, on into the next / previous file (or section hunk) in review order | `:Purr next` / `:Purr prev` |
 | `]n` / `[n` | next / previous comment or finding | |
-| `<localleader>n` / `<localleader>p` | next / previous file (or section hunk) in review order | `:Purr next` / `:Purr prev` |
 | `<localleader>v` | toggle viewed, open the next unviewed | `:Purr viewed` |
 | `<localleader>d` | the diff on / off (off: only changed lines tinted) | `:Purr overlay` |
 | `<localleader>s` | inline ↔ side by side | `:Purr layout [inline\|side_by_side]` |
@@ -282,7 +280,7 @@ require("purr").setup({
   -- keys on changed files while a session is open ("" turns one off)
   file_keys = {
     next_hunk = "]]", prev_hunk = "[[", next_comment = "]n", prev_comment = "[n",
-    next = "<localleader>n", prev = "<localleader>p", viewed = "<localleader>v", overlay = "<localleader>d",
+    viewed = "<localleader>v", overlay = "<localleader>d",
     layout = "<localleader>s", comment = "<localleader>c", comment_file = "<localleader>C",
     ask = "<localleader>a", ask_strong = "<localleader>A", overview = "<localleader>o",
     panel = "<localleader><Tab>", collapse = "<localleader>h", collapse_all = "<localleader>H",

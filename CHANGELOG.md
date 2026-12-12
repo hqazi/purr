@@ -25,8 +25,10 @@ follow [Semantic Versioning](https://semver.org/).
 - `:Purr clean` and `purr clean` also remove the review's worktree.
 
 - Shorter keys on changed files: `<localleader>` and a letter instead of
-  `<leader>r` and a letter (`<localleader>n`, `<localleader>c`, …).
-- `]]` / `[[` step through the changes, on into the next / previous file.
+  `<leader>r` and a letter (`<localleader>c`, `<localleader>v`, …).
+- `]]` / `[[` step through the changes, on into the next / previous file
+  in review order; with guide sections, through the sections' hunks in
+  reading order. `:Purr next` / `:Purr prev` do the same.
 - The collapse key (`<localleader>h`) folds only the box nearest the cursor.
 - With the diff off, changed lines stay tinted: green added, orange changed,
   a red sign where lines were removed.
@@ -45,6 +47,11 @@ follow [Semantic Versioning](https://semver.org/).
   markdown markup concealed (code spans and sketches highlighted). Each
   answer's usage is a short `8.5k tokens · $0.012` on its header; the full
   breakdown is still in the notification.
+
+### Removed
+
+- `<localleader>n` / `<localleader>p` (`file_keys.next` / `.prev`): `]]` /
+  `[[` follow the review order now.
 
 ### Fixed
 

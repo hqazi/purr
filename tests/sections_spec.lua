@@ -112,7 +112,7 @@ describe("guide order in real files", function()
     end
     return out
   end
-  it("next / prev step through section hunks with the section box above", function()
+  it("]] / [[ step through the section hunks' changes with the section box above", function()
     vim.fn.writefile({ vim.json.encode({ viewed = vim.empty_dict(), comments = {} }) }, store.dir(dir, key) .. "/review.json")
     vim.cmd("silent! tabonly")
     vim.fn.chdir(dir)
@@ -129,16 +129,35 @@ describe("guide order in real files", function()
     assert.matches("^▸ § 1 · read  Routes: the read handlers", section_virt()[1])
     vim.cmd("Purr collapse")
     assert.truthy(#section_virt() > 1, "expanded again")
+    -- ]] (:Purr next) stops at each change in the section's hunk, then moves on
+    local function line() return vim.api.nvim_win_get_cursor(0)[1] end
+    local seen = { line() }
+    for _ = 1, 5 do
+      ov.key_actions.next_hunk()
+      table.insert(seen, line())
+    end
+    assert.equal({ 3, 5, 12, 19, 21, 29 }, seen)
+    assert.matches("^purr §1 1/10", ov.last_echo)
     vim.cmd("Purr next")
-    assert.equal(dir .. "/migrations/0007_notebook_members.sql", name())
+    assert.equal({ dir .. "/migrations/0007_notebook_members.sql", 1 }, { name(), line() })
+    assert.matches("^purr §4 2/10", ov.last_echo)
     vim.cmd("Purr next")
     assert.equal(dir .. "/app/authz.py", name())
-    vim.cmd("Purr next") -- the shared handlers hunk again, in section 2
-    assert.equal(dir .. "/app/handlers/notebooks.py", name())
+    vim.cmd("Purr next") -- the shared handlers hunk again, in section 2, at its first change
+    assert.equal({ dir .. "/app/handlers/notebooks.py", 3 }, { name(), line() })
     assert.matches("^purr §2 4/10", ov.last_echo)
     assert.matches("^│ Policy: authz%.can_read +│$", section_virt()[2])
     vim.cmd("Purr prev")
     assert.equal(dir .. "/app/authz.py", name())
+    for _ = 1, 7 do vim.cmd("Purr next") end -- through section 2's hunk into section 3
+    assert.equal({ dir .. "/app/repo/notebooks.py", 23 }, { name(), line() })
+    -- [[ back into a section hunk lands on its last change
+    ov.key_actions.prev_hunk()
+    assert.equal({ dir .. "/app/handlers/notebooks.py", 29 }, { name(), line() })
+    assert.matches("^purr §2 4/10", ov.last_echo)
+    -- back to section 2's hunk at its first change, where the next tests expect it
+    for _ = 1, 5 do ov.key_actions.prev_hunk() end
+    assert.equal({ dir .. "/app/handlers/notebooks.py", 3 }, { name(), line() })
   end)
   it(":Purr viewed marks the section and moves on to the next unviewed one", function()
     vim.cmd("Purr viewed") -- section 2 (authz + handlers)

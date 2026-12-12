@@ -130,7 +130,7 @@ covers are listed under "Other changes". Put generated code, lockfiles and
 mechanical changes in `skim` or `trust` sections; they are listed under "Skim
 or trust".
 
-**Review order.** With sections, next/previous step through the sections'
+**Review order.** With sections, `]]` / `[[` step through the sections'
 hunks. Without sections but with `files[]`, files follow that order and
 unlisted files come after it. Without a guide, purr uses path order.
 
