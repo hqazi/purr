@@ -71,7 +71,7 @@ split across sections. Aim for 4–10 sections; small changes need fewer.
 - **Order (the array) = impact and risk.** The section the reviewer must
   understand and judge first goes first: usually the risky core (the
   authorisation rule, the data migration), then what depends on it, then the
-  low-risk rest. purr's next/previous follows this order.
+  low-risk rest. purr's `]]` / `[[` follow this order.
 - **Number (`n`) = position along the request flow**:
   routes → handlers → logic → data (schema, migrations), then tests and docs; for a change with
   no request path, its own logic (input → transform → output). purr shows `n`,

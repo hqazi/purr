@@ -56,7 +56,7 @@ lua/purr/git.lua         diff parsing (pure) + git calls
 lua/purr/store.lua       .purr paths, exclude entry, target/review/threads I/O, the review list
 lua/purr/guide.lua       guide decode + validate (pure), review order, sections, steps
 lua/purr/model.lua       viewed marks: file and section hashes, roll-up (pure)
-lua/purr/overlay.lua     the review view: overlay, side by side, file keys, next/prev/viewed, highlights
+lua/purr/overlay.lua     the review view: overlay, side by side, file keys, ]] / [[ / viewed, highlights
 lua/purr/panel.lua       the Purr panel: files / comments / chat views
 lua/purr/tree.lua        file / section tree for the panel (build is pure)
 lua/purr/overview.lua    the overview, a dashboard in its own tab page

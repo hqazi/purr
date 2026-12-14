@@ -15,7 +15,7 @@ M.defaults = {
   -- they shadow your own mappings there until :Purr close).
   file_keys = {
     next_hunk = "]]", prev_hunk = "[[", next_comment = "]n", prev_comment = "[n",
-    next = "<localleader>n", prev = "<localleader>p", viewed = "<localleader>v", overlay = "<localleader>d",
+    viewed = "<localleader>v", overlay = "<localleader>d",
     layout = "<localleader>s", comment = "<localleader>c", comment_file = "<localleader>C",
     ask = "<localleader>a", ask_strong = "<localleader>A", overview = "<localleader>o",
     panel = "<localleader><Tab>", collapse = "<localleader>h", collapse_all = "<localleader>H",
@@ -305,7 +305,7 @@ function M.command(words, o)
   elseif sub == "submit" then
     return require("purr.submit").open()
   elseif sub == "next" or sub == "prev" then
-    return ov.step(sub == "next" and 1 or -1)
+    return ov.step_hunk(sub == "next" and 1 or -1)
   elseif sub == "viewed" then
     return ov.viewed()
   elseif sub == "overlay" then

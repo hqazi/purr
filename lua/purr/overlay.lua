@@ -25,7 +25,7 @@ local function notify(msg, level) purr().notify(msg, level) end
 
 --- Review order: indices into `s.files`, which init.prepare already sorts
 --- by guide.order (file order without a guide). With guide sections,
---- next / prev walk guide.steps(s.sections) instead (M.step).
+--- ]] / [[ walk guide.steps(s.sections) instead (step_sections).
 function M.order(s)
   local out = {}
   for i in ipairs(s.files) do table.insert(out, i) end
@@ -655,9 +655,10 @@ local function section_at(buf, l)
   if h and h.buf == buf and h.row == l - 1 then return M.state.session.sections[h.p.section] end
 end
 
---- Open step `k` of guide.steps(s.sections): its file at the hunk, with the
---- section header above it, and echo `purr §2 4/12 · path · …`.
-function M.open_step(k)
+--- Open step `k` of guide.steps(s.sections): its file at the hunk (at
+--- `line` when given), with the section header above it, and echo
+--- `purr §2 4/12 · path · …`.
+function M.open_step(k, line)
   local st = M.state
   local s = st.session
   local steps = require("purr.guide").steps(s.sections)
@@ -665,6 +666,7 @@ function M.open_step(k)
   M.open_file(p.file, M.hunk_line(s.files[p.file], p.hunk), true)
   st.step = k
   section_header(s, p, vim.api.nvim_get_current_buf(), true)
+  if line then pcall(vim.api.nvim_win_set_cursor, 0, { math.min(line, vim.api.nvim_buf_line_count(0)), 0 }) end
   local sec = s.sections[p.section]
   M.last_echo = ("purr §%s %d/%d · %s"):format(sec.n or sec.id, k, #steps, M.echo_line(s, p.file):gsub("^purr %d+/%d+ · ", ""))
   if #vim.api.nvim_list_uis() > 0 then vim.api.nvim_echo({ { M.last_echo } }, false, {}) end
@@ -688,11 +690,40 @@ function M.current_step()
   return k and steps[k], k
 end
 
+--- The lines ]] / [[ stop at in step `p` on `side`: change_lines of its
+--- file inside its hunk (none for a file without hunks).
+local function step_lines(s, p, side)
+  local f = s.files[p.file]
+  local h = p.hunk and f.hunks[p.hunk]
+  if not h then return {} end
+  local r = h[side]
+  local lo = r.count == 0 and r.start + 1 or r.start
+  return vim.tbl_filter(function(l) return l >= lo and l <= lo + r.count end, M.change_lines(f, side))
+end
+
+--- ]] / [[ in guide order: the next / previous change in the current
+--- section hunk, then on into the next / previous one.
 local function step_sections(dir)
-  local steps = require("purr.guide").steps(M.state.session.sections)
-  local k = current_step(steps) or (dir > 0 and 0 or #steps + 1)
-  if not steps[k + dir] then return notify(dir > 0 and "last section hunk in review order" or "first section hunk in review order") end
-  M.open_step(k + dir)
+  local s = M.state.session
+  local steps = require("purr.guide").steps(s.sections)
+  local k = current_step(steps)
+  local i, side = M.file_of(vim.api.nvim_get_current_buf())
+  if k and i == steps[k].file then
+    local l = vim.api.nvim_win_get_cursor(0)[1]
+    local lines = step_lines(s, steps[k], side)
+    for n = dir > 0 and 1 or #lines, dir > 0 and #lines or 1, dir do
+      if (dir > 0 and lines[n] > l) or (dir < 0 and lines[n] < l) then
+        vim.cmd("normal! m'")
+        return pcall(vim.api.nvim_win_set_cursor, 0, { math.min(lines[n], vim.api.nvim_buf_line_count(0)), 0 })
+      end
+    end
+  end
+  k = k or (dir > 0 and 0 or #steps + 1)
+  local p = steps[k + dir]
+  if not p then return notify(dir > 0 and "last change in review order" or "first change in review order") end
+  local f = s.files[p.file]
+  local lines = step_lines(s, p, f.status == "deleted" and "base" or "head")
+  M.open_step(k + dir, dir < 0 and lines[#lines] or nil)
 end
 
 --- :Purr viewed in guide order: toggle the current step's section viewed
@@ -726,24 +757,13 @@ function M.current()
   return i or M.state.current
 end
 
---- :Purr next / prev.
-function M.step(dir)
-  local st = M.state
-  if st.session.sections then return step_sections(dir) end
-  local order, cur = M.order(st.session), M.current()
-  local pos = 0
-  for k, i in ipairs(order) do if i == cur then pos = k end end
-  if pos == 0 then pos = dir > 0 and 0 or #order + 1 end
-  local nxt = order[pos + dir]
-  if not nxt then return notify(dir > 0 and "last file in review order" or "first file in review order") end
-  M.open_file(nxt)
-end
-
---- ]] / [[: the next / previous change in the file, then on into the next
---- (previous) file in review order.
+--- ]] / [[ (:Purr next / prev): the next / previous change in the file,
+--- then on into the next (previous) file in review order; with guide
+--- sections, through the sections' hunks in reading order instead.
 function M.step_hunk(dir)
   local st = M.state
   local s = st.session
+  if s.sections then return step_sections(dir) end
   local i, side = M.file_of(vim.api.nvim_get_current_buf())
   if i then
     local l = vim.api.nvim_win_get_cursor(0)[1]
@@ -866,8 +886,6 @@ end
 -- Keys ----------------------------------------------------------------------------------
 
 M.key_actions = {
-  next = function() M.step(1) end,
-  prev = function() M.step(-1) end,
   viewed = function() M.viewed() end,
   overlay = function() M.toggle() end,
   comment = function() M.comment() end,

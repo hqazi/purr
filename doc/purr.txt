@@ -77,7 +77,7 @@ outside the review, show in one window; closing either window goes back to
 one.
 
 Review order is file order (the directory tree); with a guide `files[]`
-order; with guide `sections`, next/prev step through the sections' hunks in
+order; with guide `sections`, ]] and [[ step through the sections' hunks in
 reading order, the section's number, title, why and check shown in a box
 above the hunk (collapse it with <localleader>h on the hunk's first line). The echo line reads `purr 3/9 · path · M +42 −7 · ✓`
 (`purr §2 4/10 …` in sections).
@@ -86,12 +86,11 @@ Keys, buffer-local on changed files while the session is open; they shadow
 your own mappings of the same keys there until `:Purr close`
 (`setup({ file_keys = … })` renames them, "" turns one off):  *purr-file-keys*
 
-  ]]                next change in this file, then the next file's first
-  [[                previous change, then the previous file's last
+  ]]                next change in this file (or section hunk), then the
+                    next one's first, in review order          |:Purr-next|
+  [[                previous change, then the previous one's last |:Purr-prev|
   ]n                next comment or finding in this file
   [n                previous comment or finding in this file
-  <localleader>n    next file (or section hunk) in review order   |:Purr-next|
-  <localleader>p    previous one                                  |:Purr-prev|
   <localleader>v    toggle viewed (file, or section), open the next unviewed
   <localleader>d    the diff on / off for all buffers          |:Purr-overlay|
   <localleader>s    inline / side by side                       |:Purr-layout|
@@ -154,7 +153,8 @@ flow step or a comment opens it in the review's code window; q and
 
 :Purr next                                                        *:Purr-next*
 :Purr prev                                                        *:Purr-prev*
-    Next / previous file (or section hunk) in review order, from any window.
+    ]] / [[ from any window: the next / previous change, on into the next /
+    previous file (or section hunk) in review order.
 :Purr viewed     Toggle viewed, open the next unviewed file or section.
 :Purr overlay                                                  *:Purr-overlay*
     The diff on / off for all buffers. Off leaves only the changed lines

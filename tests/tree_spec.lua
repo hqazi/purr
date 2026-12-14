@@ -87,7 +87,7 @@ describe("changes target", function()
 
   it(":Purr viewed updates the tree mark and the footer", function()
     vim.api.nvim_set_current_win(ov.code_win())
-    vim.cmd("Purr next")
+    ov.open_file(ov.current() + 1)
     vim.cmd("Purr viewed")
     assert.equal({ "✓ M README.md", "1/3 viewed" }, { buf_lines(pst.tree.buf)[3], buf_lines(pst.tree.buf)[7] })
   end)
