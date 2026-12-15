@@ -481,7 +481,8 @@ local function save(t)
 end
 
 local function sign(t)
-  return { sign_text = "?", sign_hl_group = "PurrThread",
+  -- combine: keep the line's diff tint behind the text
+  return { sign_text = "?", sign_hl_group = "PurrThread", hl_mode = "combine",
     virt_text = { { (" %s chat: %s"):format(t.id, first_question(t)), "PurrThread" } } }
 end
 

@@ -214,12 +214,26 @@ end
 local is_finding = setmetatable({}, { __mode = "k" })
 
 --- A box's virtual lines for comment or finding `c`.
+--- Extend each of the virtual lines `virt` to the full screen width with
+--- its last chunk's highlight, so a box's background runs to the window's
+--- edge like the line tints around it (the text stays wrapped narrower).
+function M.full(virt)
+  local width = math.max(vim.o.columns, 80)
+  for _, line in ipairs(virt) do
+    local w = 0
+    for _, ch in ipairs(line) do w = w + vim.fn.strdisplaywidth(ch[1]) end
+    local last = line[#line]
+    if last and w < width then table.insert(line, { (" "):rep(width - w), last[2] }) end
+  end
+  return virt
+end
+
 local function box(c, width)
   local s = M.state.session
   if is_finding[c] then
-    return cm().finding_box(c, width, cm().finding_state(s.review, c), cm().is_collapsed(s, c, true))
+    return M.full(cm().finding_box(c, width, cm().finding_state(s.review, c), cm().is_collapsed(s, c, true)))
   end
-  return cm().box(c, width, cm().is_collapsed(s, c))
+  return M.full(cm().box(c, width, cm().is_collapsed(s, c)))
 end
 
 --- Is file `f` shown side by side (a base and a head to compare)?
@@ -641,7 +655,7 @@ function section_header(s, p, buf, scroll)
   cm().set_hl()
   local row = math.max(M.hunk_line(s.files[p.file], p.hunk) - 1, 0)
   M.state.header.row = row
-  local virt = cm().section_box(sec, box_width(buf), cm().is_collapsed(s, sec, "s"))
+  local virt = M.full(cm().section_box(sec, box_width(buf), cm().is_collapsed(s, sec, "s")))
   pcall(vim.api.nvim_buf_set_extmark, buf, M.section_ns, row, 0, { virt_lines = virt, virt_lines_above = true })
   -- the box at the top of the window, the hunk under it (virtual lines
   -- above line 1 only show with topfill)

@@ -228,6 +228,8 @@ describe("the demo guide in real files", function()
     local v = virt_text(29)
     assert.matches("^ ▎ AI F1 · required", v[1])
     assert.matches("search_notebooks returns every", v[2])
+    -- the box's background runs to the window's edge, like the line tints
+    assert.equal(math.max(vim.o.columns, 80), vim.fn.strdisplaywidth(v[1]))
   end)
 
   it("]n stops on findings", function()
