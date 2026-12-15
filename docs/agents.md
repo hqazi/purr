@@ -4,11 +4,12 @@ This page is for anyone who wants an LLM, a script or a CI job to work
 with purr. purr and agents never call each other. They share a directory of
 files and a small CLI:
 
-- a **guide producer** writes `guide.json` and purr reads it;
+- a **guide producer** writes `guide.json` and purr reads it (`:Purr guide`
+  makes purr one more producer, through the same validation);
 - **purr** writes the reviewer's comments, and an agent reads them and marks
   them resolved through `purr resolve`.
 
-Neither side writes the other's files.
+Apart from that, neither side writes the other's files.
 
 The two Claude Code skills in [`skills/`](../skills) are worked examples:
 [`purr-guide`](../skills/purr-guide/SKILL.md) is a guide producer with
@@ -41,8 +42,9 @@ time it runs, so the directory never shows in `git status`.
 | `review.json` | purr | viewed marks, comments, section marks, dismissed findings |
 | `comments.md` | purr | the open comments as markdown, rewritten on every change |
 | `threads/T<n>.json` | purr | chat threads |
-| `diff.patch` | purr | the whole diff (`git diff` base → head), rewritten when a chat question is sent, for the chat agent to read |
-| `guide.json` | guide producer | the guide; purr never writes it |
+| `diff.patch` | purr | the whole diff (`git diff` base → head), rewritten when a chat question is sent or a guide run starts, for the agent to read |
+| `guide.json` | guide producer | the guide; purr writes it only on `:Purr guide`, after validating it, and asks before replacing one |
+| `guide.rejected.json` | purr | the last answer of a `:Purr guide` run that failed validation twice, for debugging; removed when a later run succeeds |
 | `wt/` | purr | the review worktree, when the target isn't checked out |
 
 A PR or branch whose head isn't the commit checked out in the checkout is
@@ -201,6 +203,18 @@ review-level or outside a changed hunk) go into the body as
 `file:line — text`. Each comment's type becomes a prefix
 (`**issue:** …`), except praise. Posted comments are marked resolved, with
 `posted` set to the review URL.
+
+## Writing the guide from Neovim
+
+`:Purr guide [model]` runs `claude -p` in the background, locked down like a
+chat (below) with `--max-turns 40`, and the model given or `guide_model`
+(`opus`). The prompt holds the target (kind, PR title and body, base and
+head), the files changed, the path of `diff.patch` and the instructions in
+[`skills/purr-guide/guide.md`](../skills/purr-guide/guide.md), the same ones
+the `purr-guide` skill follows. The agent answers with the guide JSON only.
+purr validates it as `purr validate` would; with errors it resumes the
+session once with the error list, and a second failure is kept in
+`guide.rejected.json`.
 
 ## Chats
 

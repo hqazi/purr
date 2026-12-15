@@ -10,9 +10,15 @@ changing anything non-trivial. For the file formats, see
   files; `setup()` takes a few options. If a feature needs more than a small
   module, leave it out and add it to [Follow-ups](#follow-ups).
 - **No agent needed to review.** The user starts every review. An agent only
-  reads or writes files under `.purr/` and may run `purr`.
+  reads or writes files under `.purr/` and may run `purr`. When purr runs an
+  agent itself (a chat, a guide), it hands it everything that would need a
+  shell (the diff, the target), so the agent gets read and search tools only.
 - **Files are the contract.** purr owns `review.json` and `comments.md`; a
-  guide producer owns `guide.json`. Neither writes the other's files.
+  guide producer writes `guide.json`, and every guide goes through the same
+  validation (`guide.check`). purr's own guide run (`:Purr guide`) is one
+  more producer: it writes `guide.json` only after that validation, and
+  `purr validate` and outside producers work as before. Producers never
+  write purr's files.
 - **The real files are the only view.** You review in the buffers you
   already use, with your LSP, explorer and pickers: the diff is drawn over
   them inline, or side by side with the base version.
@@ -62,10 +68,12 @@ lua/purr/tree.lua        file / section tree for the panel (build is pure)
 lua/purr/overview.lua    the overview, a dashboard in its own tab page
 lua/purr/comments.lua    comment model (pure), boxes, floats, comments.md
 lua/purr/ask.lua         chats: prompt, claude args, stream parser (pure), UI
+lua/purr/guidegen.lua    :Purr guide: prompt and JSON extraction (pure), the background claude run
 lua/purr/submit.lua      GitHub review: payload (pure), submit buffer, gh api
 lua/purr/cli.lua         bin/purr subcommands
 lua/purr/health.lua      :checkhealth purr
-skills/                  Claude Code skills (purr-guide, purr-address)
+skills/                  Claude Code skills (purr-guide, purr-address); purr-guide/guide.md is
+                         also :Purr guide's instructions
 fixtures/                demo repo builder, demo guide, recorded chat stream
 tests/                   run.lua (tiny runner) + *_spec.lua, golden files
 ```
@@ -227,6 +235,30 @@ the status line (spinner, last tool) of a running answer. The chat window
 sets `conceallevel=2` and the buffer starts treesitter markdown, so `code`
 and emphasis lose their markup and code sketches are highlighted.
 
+## Writing the guide
+
+`:Purr guide [model]` (`guidegen.lua`) runs `claude -p` in the background
+with the same lock-down as a chat (`ask.args` with `max_turns =
+guidegen.MAX_TURNS`, 40, and its own rules): read and search tools only,
+user settings, no MCP, no slash commands, cwd `session.top`, `--add-dir` on
+`.purr/<key>/` in a worktree review. `ask.write_diff` writes the whole diff
+first, and the prompt (`guidegen.prompt`, pure) holds the target, the PR
+title and body, base and head, the files changed, the diff's path and the
+instructions from `skills/purr-guide/guide.md`, read from the runtimepath so
+the skill and purr share one text.
+
+The answer is the guide JSON: `guidegen.extract` takes the last
+`` ```json `` block, or the whole answer when it is bare JSON.
+`guide.check_text` (what `guide.load` uses) validates it against the
+session's files. Valid: purr writes `guide.json` and calls `init.refresh()`,
+which keeps every window on its buffer and line; only the panel and boxes
+change. Errors: the same session is resumed once with the error list
+(`guidegen.retry_prompt`); a second failure goes to `guide.rejected.json`.
+One run at a time (`guidegen.run`); its progress (spinner, last tool) is on
+the panel's statusline (`guidegen.status`). `:Purr close`, a new session and
+`VimLeavePre` stop it, and an answer that arrives for a closed session is
+dropped.
+
 ## Tests
 
 `tests/run.lua` is a small `describe`/`it`/`assert` runner run by
@@ -234,7 +266,8 @@ and emphasis lose their markup and code sketches are highlighted.
 `fixtures/make-demo-repo.sh` (fixed authors and dates, so commit ids are
 stable). They assert on buffer lines, extmarks, folds, floats and the files
 written. `gh` and `claude` are stubbed on `PATH`: the `claude` stub replays
-`fixtures/chat-stream.jsonl`. `tests/docs_spec.lua` checks that the README,
+`fixtures/chat-stream.jsonl`; the guide tests build their stream around
+`fixtures/demo-guide.json`. `tests/docs_spec.lua` checks that the README,
 `:help purr` and the skills mention every key, subcommand and CLI command,
 and that the skill's example guide validates.
 
@@ -246,6 +279,10 @@ panel to leave the code window room.
 ## Follow-ups
 
 Ideas that fit the design but aren't built yet:
+
+- **Guide run vs. another producer.** `:Purr guide` asks before replacing
+  a `guide.json` when it starts, not again when its answer lands; a guide
+  another tool wrote in between is replaced. Small.
 
 - **Comments that follow the code.** Anchors are line numbers. Storing the
   anchored lines' text and re-finding the nearest match on open would keep

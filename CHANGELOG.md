@@ -8,6 +8,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `:Purr guide [model]` writes the guide from Neovim: a background, read-only
+  `claude -p` run (`guide_model`, default `opus`) given the target, the files
+  changed and the whole diff, so it needs no `gh`, `git` or shell
+  permissions. The answer is validated, sent back once with its errors, and
+  written to `guide.json` (a rejected one to `guide.rejected.json`). The
+  panel's status line shows its progress.
+
 - A PR or branch that isn't checked out opens in a throwaway git worktree
   (`.purr/<key>/wt`), in a tab page of its own whose directory is the
   worktree; no more `gh pr checkout`. `setup({ worktree = false })` keeps
@@ -21,6 +28,9 @@ follow [Semantic Versioning](https://semver.org/).
   path) opens it at that line in the code window.
 
 ### Changed
+
+- The `purr-guide` skill's guide-writing instructions moved to
+  `skills/purr-guide/guide.md`, which `:Purr guide` sends as well.
 
 - `:Purr clean` and `purr clean` also remove the review's worktree.
 
