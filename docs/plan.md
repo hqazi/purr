@@ -29,8 +29,12 @@ in [architecture.md](architecture.md)).
   T9, [agents.md](agents.md) first. Their rules apply: no dependencies,
   pure logic separate from UI, a test for every behaviour change,
   `make check` green.
-- Do **one task per branch and PR**. Branch from the feature branch that
-  holds this plan, not from `main`, unless told otherwise.
+- Read only the sections of this plan for your own tasks, plus this one and
+  [Tasks](#tasks).
+- Do **one branch and PR per session**, with one commit per task when you
+  were given several. Branch from the feature branch that holds this plan
+  (`claude/beautiful-mayer-h5i61n`), not from `main`, and open the PR
+  against it.
 - New keys, subcommands and CLI commands go in `README.md` and
   `doc/purr.txt` (`tests/docs_spec.lua` fails otherwise). User-visible
   changes go in `CHANGELOG.md` under "Unreleased". Update
@@ -79,10 +83,12 @@ so there is nothing left for a sandbox to ask about.
 
 **Behaviour.**
 
-- `:Purr guide` (session required) starts a background `claude -p` run for
-  the open review. `:Purr guide!` uses `strong_model`. Default model: a new
-  option `guide_model`, default `"opus"` (a guide is one careful pass, not
-  a quick chat answer).
+- `:Purr guide [model]` (session required) starts a background `claude -p`
+  run for the open review. The model is the argument when given (any name
+  `claude --model` takes, e.g. `:Purr guide sonnet`), else a new option
+  `guide_model`, default `"opus"` (a guide is one careful pass, not a quick
+  chat answer). Complete the argument with `opus`, `sonnet`, `haiku`. No
+  `!` variant.
 - The run is locked down exactly like a chat (`ask.args`): tools
   `Read,Grep,Glob`, `--setting-sources user`, `--strict-mcp-config`,
   `--disable-slash-commands`, cwd = `session.top`, `--add-dir` on
@@ -146,9 +152,8 @@ resume; two invalid answers (asserts `guide.rejected.json`, no
 **Out of scope.** Other agent CLIs; streaming the guide into the overview
 as it is written; regenerating only part of a guide.
 
-**Open question for the owner.** Company-managed Claude settings may
-restrict headless `claude -p`. The chat already depends on it, so if chats
-work, this will. If it doesn't, the fallback is the existing skill.
+**Settled.** The owner confirmed headless `claude -p` works on their
+account (chats work today).
 
 ---
 
@@ -201,7 +206,10 @@ show what the keys are. (`<localleader>n` / `p` are already gone: `]]` /
   `init.resolve_keys(config)`, and use it everywhere `config.file_keys` is
   read (`overlay.map_keys`, `unmap_keys`, `panel.chat_lines`,
   `panel.render_comments`, `overview.map_keys`, the docs spec).
-- The panel toggle moves from `<localleader><Tab>` to `prefix .. "p"`.
+- The panel toggle stays on `<Tab>` under the prefix: its default becomes
+  `prefix .. "<Tab>"`, which is `<localleader><Tab>` as today. The bare
+  `<Tab>` inside the panel and the chat keeps cycling views; it is not a
+  prefixed key and must not change (the owner relies on it).
 - which-key: when `require("which-key")` loads (`pcall`), register the
   prefix on changed-file buffers as the group "purr" (`wk.add` with
   `buffer =`). No hard dependency; nothing happens without it.
