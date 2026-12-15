@@ -334,16 +334,11 @@ function M.check(g, ctx)
   return res
 end
 
---- Read `.purr/<key>/guide.json` for target `t` in `top` with diff `files`.
---- Returns guide (nil when absent or invalid), result ({ errors, warnings },
---- nil when there is no guide file).
-function M.load(top, t, files)
+--- Decode and check guide JSON `text` for target `t` in `top` with diff
+--- `files`, reading line counts from git or the working tree. Returns guide
+--- (nil when invalid) and { errors, warnings }.
+function M.check_text(top, t, files, text)
   local git = require("purr.git")
-  local path = require("purr.store").dir(top, t.key) .. "/guide.json"
-  local fh = io.open(path, "r")
-  if not fh then return nil, nil end
-  local text = fh:read("*a")
-  fh:close()
   local g, derr = M.decode(text)
   if not g then return nil, { errors = { "guide.json: " .. derr }, warnings = {} } end
   local function line_count(p, side)
@@ -354,6 +349,18 @@ function M.load(top, t, files)
   end
   local res = M.check(g, { target = t, files = files, line_count = line_count })
   return #res.errors == 0 and g or nil, res
+end
+
+--- Read `.purr/<key>/guide.json` for target `t` in `top` with diff `files`.
+--- Returns guide (nil when absent or invalid), result ({ errors, warnings },
+--- nil when there is no guide file).
+function M.load(top, t, files)
+  local path = require("purr.store").dir(top, t.key) .. "/guide.json"
+  local fh = io.open(path, "r")
+  if not fh then return nil, nil end
+  local text = fh:read("*a")
+  fh:close()
+  return M.check_text(top, t, files, text)
 end
 
 -- Helpers for the views (assume a valid guide) ------------------------------------

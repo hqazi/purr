@@ -8,6 +8,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `:Purr guide [model]` writes the guide from Neovim: a background, read-only
+  `claude -p` run (`guide_model`, default `opus`) given the target, the files
+  changed and the whole diff, so it needs no `gh`, `git` or shell
+  permissions. The answer is validated, sent back once with its errors, and
+  written to `guide.json` (a rejected one to `guide.rejected.json`). The
+  panel's status line shows its progress.
+
 - A PR or branch that isn't checked out opens in a throwaway git worktree
   (`.purr/<key>/wt`), in a tab page of its own whose directory is the
   worktree; no more `gh pr checkout`. `setup({ worktree = false })` keeps
@@ -36,8 +43,20 @@ follow [Semantic Versioning](https://semver.org/).
   colours (18% over `Normal`, words 35%), so they show in themes whose
   `DiffAdd` is faint. Tinted lines tint their number too (`PurrAddedNr`,
   `PurrRemovedNr`, `PurrChangedNr`). README lists the groups to override.
+- The `purr-guide` skill's guide-writing instructions moved to
+  `skills/purr-guide/guide.md`, which `:Purr guide` sends as well.
 
 - `:Purr clean` and `purr clean` also remove the review's worktree.
+- The chat is a read-only transcript with an input window under it: type
+  the question there and send it with `<CR>` (normal mode) or `<C-s>`;
+  `<CR>` in insert mode is a newline. `:w` no longer sends. The input's
+  winbar names the lines and the model. The transcript follows a streaming
+  answer only while its cursor is on the last line, so you can scroll back
+  while Claude answers.
+- Chat styling: your questions have a tinted background
+  (`PurrChatYouBg`), the thread's title is on the chat window's winbar,
+  turns are separated by a blank virtual line, and a finished answer's
+  tool calls fold into one dim line (`› read 3 files, grep 1`).
 
 - Shorter keys on changed files: `<localleader>` and a letter instead of
   `<leader>r` and a letter (`<localleader>c`, `<localleader>v`, …).

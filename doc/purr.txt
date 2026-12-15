@@ -17,7 +17,8 @@ overview, a reading order in sections and findings.
 7. Setup                                  |purr-setup|
 
 Requires Neovim >= 0.10 and git; `gh` (logged in) for PRs and posting; the
-`claude` CLI (your own login) for chats. purr handles no credentials.
+`claude` CLI (your own login) for chats and |:Purr-guide|. purr handles no
+credentials.
 `:checkhealth purr` shows what purr found.
 
 ==============================================================================
@@ -141,12 +142,21 @@ time; its statusline shows `files comments chat`.
              goes to the line of the one under the cursor.
   chat       the chat with Claude (|purr-chat|).
 
-In the panel <Tab> cycles the views, q hides it, R refreshes. In the chat
-<CR> on a file reference (path:line, path:line-end, path#L<line> or a
-path) opens it at that line in the code window; elsewhere <CR> moves down
-as usual. <C-c> stops the running answer and H shows the chat history:
-every chat of the review, one per line. <CR> on one opens its lines in the code window
-and its chat in the panel; H goes back to the chat.
+In the panel <Tab> cycles the views, q hides it, R refreshes.
+
+The chat is a read-only transcript; an input window under it (3 lines,
+growing to 10) takes the question, its winbar says what it is about and
+the model. In the input, <CR> in normal mode or <C-s> sends and <CR> in
+insert mode is a newline; the input clears and keeps the focus. A
+half-typed question stays with its thread. The transcript follows the
+answer while its cursor is on the last line; move up and it stays, G
+picks it up again. In the transcript <CR> on a file reference (path:line,
+path:line-end, path#L<line> or a path) opens it at that line in the code
+window; elsewhere <CR> moves down as usual. In both windows <C-c> stops the
+running answer, q and <Tab> work as in the panel, and H shows the chat
+history: every chat of the review, one per line. <CR> on one opens its
+lines in the code window and its chat in the panel; H goes back to the
+chat.
 
                                                                *purr-overview*
 The overview is a dashboard of the whole review in a tab page of its own:
@@ -173,8 +183,10 @@ flow step or a comment opens it in the review's code window; q and
 :[range]Purr comment[!]   Comment on the line or range; ! on the file.
 :[range]Purr ask[!] [question]                                   *purr-chat*
     Ask Claude about the line or range, in the panel's chat. ! uses the
-    stronger model. Type below the answer and :w (or <C-s>) to follow up;
-    <C-c> stops. A fresh read-only `claude -p` per thread, `--resume` after.
+    stronger model. Type a follow-up in the input under the chat and send it
+    with <CR> or <C-s>; <C-c> stops. In the chat or its input, :Purr ask
+    {question} sends {question} as a follow-up. A fresh read-only
+    `claude -p` per thread, `--resume` after.
 :Purr chat       Show / hide the chat in the panel.
 :Purr threads    The chats in the quickfix list.
 :Purr overview   The overview in its own tab, or back to the review.
@@ -186,6 +198,8 @@ flow step or a comment opens it in the review's code window; q and
 :Purr comments   The open comments in the quickfix list.
 :Purr submit     Post the review to GitHub (PR targets): edit the body,
                 <Tab> cycles Approve / Comment / Request changes.
+:Purr guide [model]                                           *:Purr-guide*
+    Write the guide of the open review in the background (|purr-guide|).
 :Purr refresh    Re-diff, reload the guide and review.json.
 :Purr reviews    Pick a review in `.purr/` (title, open comments, merged or
                 closed, worktree), then Open it or Remove it: its worktree,
@@ -213,13 +227,27 @@ other tool can follow `docs/agents.md` in the purr repository.
 ==============================================================================
 6. The guide                                                     *purr-guide*
 
-`.purr/<key>/guide.json`, written by any tool, read only by purr: a summary,
+`.purr/<key>/guide.json`, written by any tool (or |:Purr-guide|): a summary,
 diagram, decisions, flows, `sections` (reading order across files, most
 important first, numbered along the request flow), per-file tiers and notes,
 and findings shown inline (p promotes one to your comment, x dismisses it).
 An invalid guide is reported (`path.to.field: message`) and ignored. The
 format is in `docs/agents.md` in the purr repository; check a guide with
 `purr validate`.
+
+:Purr guide [model] writes the guide for the open review: a background
+`claude -p` run with the model given (opus, sonnet, haiku or any name
+`claude --model` takes), else `guide_model`. Like a chat it may only read
+and search files; purr gives it the target, the files changed and the whole
+diff (`.purr/<key>/diff.patch`), so it needs no git, gh or shell. Keep
+reviewing meanwhile: the panel's status line shows a spinner and what it
+reads. The answer is validated like any guide; with errors purr asks once
+for a fix (`--resume`), and an answer that still fails is kept in
+`.purr/<key>/guide.rejected.json`. A valid guide is written to `guide.json`
+and the panel and boxes redraw where you are. An existing guide is replaced
+only after a confirm. :Purr guide while one runs offers to stop it; :Purr
+close stops it. The instructions are `skills/purr-guide/guide.md`, shared
+with the `purr-guide` skill.
 
 ==============================================================================
 7. Setup                                                         *purr-setup*
@@ -231,6 +259,7 @@ format is in `docs/agents.md` in the purr repository; check a guide with
     keys = { cancel = "<C-c>", history = "H" }, -- stop an answer, the history
     panel_width = 70,
     model = "sonnet", strong_model = "opus", claude = "claude",
+    guide_model = "opus",                  -- |:Purr-guide|
     worktree = true,                       -- |purr-worktree|
   })
 <

@@ -15,8 +15,9 @@ line, and then post the comments to GitHub or hand them to a coding agent.
 
 AI is optional. Any tool can write a **guide** to a known path: an overview,
 a reading order in sections (ordered by risk, not by file name) and inline
-findings. When a guide is there, purr shows it and follows its order. When it
-isn't, purr works the same way.
+findings. `:Purr guide` writes one from Neovim with your `claude` CLI, or any
+other tool can. When a guide is there, purr shows it and follows its order.
+When it isn't, purr works the same way.
 
 ![Reviewing PR #7: :Purr 7 opens the overview, then the code with the diff over it; stepping through changes, a comment, a question to Claude, marking the section viewed, and the overview again](docs/demo.gif)
 
@@ -46,8 +47,9 @@ isn't, purr works the same way.
 - **Hand off to agents** through plain files: `comments.md` for the agent to
   read, and `purr resolve` to mark a comment done with a note you see in
   Neovim.
-- **AI guides from any tool:** a documented `guide.json`, a validator, and
-  two ready-made Claude Code skills.
+- **AI guides from any tool:** `:Purr guide` writes one in the background
+  with your `claude` CLI (read-only, no `gh` or shell to approve); or use a
+  documented `guide.json`, a validator and two ready-made Claude Code skills.
 - **No dependencies:** pure Lua and a small bash CLI. purr never handles
   credentials.
 
@@ -57,7 +59,7 @@ isn't, purr works the same way.
 - Optional: [`gh`](https://cli.github.com), logged in, for PR targets and
   posting reviews.
 - Optional: the [`claude`](https://docs.anthropic.com/en/docs/claude-code)
-  CLI, logged in, for chats.
+  CLI, logged in, for chats and `:Purr guide`.
 
 Run `:checkhealth purr` to see what purr found.
 
@@ -100,6 +102,7 @@ ln -s ~/.local/share/nvim/lazy/purr/bin/purr ~/.local/bin/purr
 :Purr 123             " a PR
 :Purr --base main     " everything on this branch so far, committed or not
 :Purr reviews         " the reviews you have: open one again, or remove it
+:Purr guide           " with a review open: Claude writes its guide in the background
 ```
 
 `:Purr` opens the first changed file in review order with the overlay on,
@@ -184,7 +187,7 @@ have a `:Purr` subcommand that works from any window:
 | `<localleader>o` | the overview, in its own tab, or back to the review | `:Purr overview` |
 | `<localleader><Tab>` | show / hide the panel | `:Purr panel [files\|comments\|chat]` |
 
-More commands: `:Purr chat` (show or hide the chat), `:Purr threads` (chats
+More commands: `:Purr guide [model]` (write the guide, below), `:Purr chat` (show or hide the chat), `:Purr threads` (chats
 in the quickfix list), `:Purr comments` (open comments in the quickfix list),
 `:Purr submit` (PR targets), `:Purr refresh`, `:Purr reviews` (open or
 remove a review), `:Purr clean` and `:Purr close`.
@@ -192,10 +195,16 @@ remove a review), `:Purr clean` and `:Purr close`.
 In the comment float, `<C-t>` cycles the type and `<C-s>` or `:w` saves. In
 the list float (`<CR>` on a box), `e` edits, `d` deletes and `x` resolves.
 On an AI finding, `p` turns it into your own comment and `x` dismisses it.
-In the chat, `<CR>` on a file reference such as `app/authz.py:8` opens
-that file at that line in the code window, `<C-c>` stops a running answer
-and `H` switches to the chat history (every chat in the review, newest last): `<CR>` on one opens its
-lines in the code window and its chat in the panel; `H` goes back.
+The chat is a read-only transcript with an input box under it. Type the
+question in the input and send it with `<CR>` (normal mode) or `<C-s>`
+(insert or normal mode); `<CR>` in insert mode adds a line. The transcript
+follows the answer while its cursor is on the last line; scroll up to read
+and it stays put, `G` picks it up again. In the transcript, `<CR>` on a
+file reference such as `app/authz.py:8` opens that file at that line in the
+code window. In both, `<C-c>` stops a running answer and `H` switches to
+the chat history (every chat in the review, newest last): `<CR>` on one
+opens its lines in the code window and its chat in the panel; `H` goes
+back.
 
 ![A chat about two selected lines in the Purr panel, next to the file with its AI finding](docs/chat.png)
 
@@ -230,9 +239,19 @@ purr resolve <id> [note]          mark one addressed, with a note
 purr clean [target]               remove .purr/<key> (and its worktree)
 ```
 
-- **A guide** (`guide.json`) is written by any tool and only read by purr.
-  It adds a summary, decisions for the reviewer, flows, a reading order in
-  sections and findings. Check it with `purr validate`.
+- **A guide** (`guide.json`) is written by any tool. It adds a summary,
+  decisions for the reviewer, flows, a reading order in sections and
+  findings. Check it with `purr validate`.
+- **`:Purr guide [model]`** writes the guide for the open review from
+  Neovim: a background `claude -p` run (`guide_model`, `opus` by default;
+  `:Purr guide sonnet` for another) with read and search tools only. purr
+  gives it the target, the files changed and the whole diff, so it needs no
+  `git`, `gh` or shell. You keep reviewing meanwhile; the panel's status line
+  shows what it reads. purr validates the answer, asks once for a fix if it
+  has errors, then writes `guide.json` and redraws the panel and the boxes
+  without moving your cursor. An answer that still fails is kept in
+  `guide.rejected.json`. `:Purr guide` again while one runs offers to stop
+  it; `:Purr close` stops it.
 - **Comments** are written by purr. An agent reads `comments.md` (or
   `purr comments --json`), fixes the code and runs
   `purr resolve <id> "<what it did>"`. The note shows under the comment in
@@ -246,7 +265,8 @@ use any LLM or script.
 Two optional skills come with purr:
 
 - **`purr-guide`**: "guide my changes / branch x / PR 123 for purr". Reads
-  the diff, writes `guide.json` and validates it. Permissions:
+  the diff, writes `guide.json` and validates it. It follows the same
+  instructions as `:Purr guide` (`skills/purr-guide/guide.md`). Permissions:
   `Bash(purr *)`, `Bash(git diff*)`, `Bash(git log*)`, `Bash(git status*)`,
   `Bash(git show*)`, `Bash(git cat-file*)`, `Bash(git fetch origin pull/*)`,
   `Bash(gh pr view*)`, `Bash(gh pr diff*)`, plus read access and write access
@@ -290,6 +310,7 @@ require("purr").setup({
   model = "sonnet",      -- chat model
   strong_model = "opus", -- chat model for <localleader>A / :Purr ask!
   claude = "claude",     -- the claude CLI
+  guide_model = "opus",  -- :Purr guide
   worktree = true,       -- a PR or branch that isn't checked out: review it in .purr/<key>/wt
 })
 ```
