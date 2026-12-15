@@ -11,7 +11,9 @@ usage: purr context [target] [--json]   the target, the guide and comments, the 
        purr guide [target] [--merge] [--check] < guide.json
                                          submit a guide: checked, then written; errors exit 1
        purr validate [target]            validate .purr/<key>/guide.json; errors exit 1
-       purr comments [target] [--json]  print the open comments (markdown, or JSON)
+       purr comments [target] [--json] [--github]
+                                         print the open comments (markdown, or JSON); --github: a PR's
+                                         unresolved review threads on GitHub
        purr reply <id> <note> [--target t]    answer a comment, leaving it open
        purr resolve <id> [note] [--target t]  mark a comment resolved with a note
        purr dir [target]                 print .purr/<key> (creates nothing)
@@ -28,6 +30,15 @@ local function out(s) io.stdout:write(s, "\n") end
 local function die(msg, code)
   io.stderr:write("purr: ", msg, "\n")
   os.exit(code or 1)
+end
+
+--- Split the flags in `names` off `args`: the other words, and { [flag] = true }.
+local function flags(args, names)
+  local rest, set = {}, {}
+  for _, a in ipairs(args) do
+    if vim.tbl_contains(names, a) then set[a] = true else table.insert(rest, a) end
+  end
+  return rest, set
 end
 
 --- The checkout that holds .purr/ (the main one, also from inside a review
@@ -74,14 +85,27 @@ end
 
 local commands = {}
 
-function commands.comments(args)
-  local json, rest = false, {}
-  for _, a in ipairs(args) do
-    if a == "--json" then json = true else table.insert(rest, a) end
+--- `purr comments --github`: the PR's unresolved GitHub threads, fetched afresh (the last copy when gh fails).
+local function github_comments(top, key, t, json)
+  local github = require("purr.github")
+  if t.kind ~= "pr" then die("--github: " .. key .. " is not a PR") end
+  local gh, err = github.fetch(top, top, t)
+  if not gh then
+    gh = github.read(top, key)
+    if not gh then die(err) end
+    io.stderr:write("purr: ", err, "; showing the copy from ", gh.fetched or "earlier", "\n")
   end
+  if json then return out((vim.json.encode(github.unresolved(gh)):gsub("\\/", "/"))) end
+  out(table.concat(github.markdown(gh), "\n"))
+end
+
+function commands.comments(args)
+  local rest, opt = flags(args, { "--json", "--github" })
+  local json = opt["--json"]
   args = rest
   local top, key = locate_review(args)
   local t, review = load(top, key)
+  if opt["--github"] then return github_comments(top, key, t, json) end
   local cm = require("purr.comments")
   if json then
     out(vim.json.encode(cm.open_list(review.comments)))
@@ -145,15 +169,6 @@ local function resolved(args)
   return top, t, files
 end
 
---- Split the flags in `names` off `args`: the other words, and { [flag] = true }.
-local function flags(args, names)
-  local rest, set = {}, {}
-  for _, a in ipairs(args) do
-    if vim.tbl_contains(names, a) then set[a] = true else table.insert(rest, a) end
-  end
-  return rest, set
-end
-
 function commands.context(args)
   local words, opt = flags(args, { "--json" })
   local top, t, files = resolved(words)
@@ -175,6 +190,8 @@ function commands.context(args)
   local ctx = require("purr.context")
   local c = { target = t, files = files, dir = dir, diff = diff, code = code, guide = ctx.guide_state(g, res),
     open = #require("purr.comments").open_list(review.comments) }
+  local gh = t.kind == "pr" and require("purr.github").read(top, t.key)
+  if gh then c.github = #require("purr.github").unresolved(gh) end
   if opt["--json"] then
     out((vim.json.encode(ctx.json(c)):gsub("\\/", "/")))
   else

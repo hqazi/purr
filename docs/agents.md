@@ -47,6 +47,7 @@ time it runs, so the directory never shows in `git status`.
 | `threads/T<n>.json` | purr | chat threads |
 | `diff.patch` | purr | the whole diff (`git diff` base → head), rewritten by `purr context`, a chat question or a guide run, for the agent to read |
 | `guide.json` | guide producer | the guide; `purr guide` and `:Purr guide` write it after checking it (`:Purr guide` asks before replacing one) |
+| `github.json` | purr | a PR's review threads and conversation on GitHub, the last copy fetched (`purr comments --github`) |
 | `guide.rejected.json` | purr | the last answer of a `:Purr guide` run that failed validation twice, for debugging; removed when a later run succeeds |
 | `wt/` | purr | the review worktree, when the target isn't checked out |
 
@@ -70,7 +71,7 @@ symlinked onto `PATH`.
 purr context [target] [--json]         the review in a few lines: target, code, diff, guide, comments, hunks
 purr guide [target] [--merge] [--check]  submit a guide on stdin; errors exit 1 and write nothing
 purr validate [target]                 validate guide.json; errors exit 1
-purr comments [target] [--json]        print the open comments
+purr comments [target] [--json] [--github]  print the open comments, or a PR's unresolved GitHub threads
 purr reply <id> <note> [--target t]    answer a comment, leaving it open
 purr resolve <id> [note] [--target t]  mark a comment resolved, with a note
 purr dir [target]                      print .purr/<key> (creates nothing)
@@ -247,6 +248,26 @@ Comments from the reviewer. Address each, then run `purr resolve <id> "<what you
 2. [c3] **question** `src/authz/pdp.go` (file)
    Why a new cache here?
 ```
+
+For a PR, `purr comments --github` prints the unresolved review threads
+from GitHub, which often hold context the reviewer's own comments assume.
+It fetches them with `gh` and falls back to the last copy (saying so on
+stderr) when that fails:
+
+```markdown
+# Unresolved review threads on GitHub (2)
+
+1. [G1] `app/authz.py:2-4`
+   @alice: Why a set here?
+   ↳ @bob: Lookups are hot.
+
+2. [G3] `app/repo/notebooks.py:12 (outdated)`
+   @alice: Stale now.
+```
+
+With `--json`, each thread is `{ id, file, line, endLine?, side, resolved,
+outdated, fileLevel?, comments: [{ author, body, at, url }] }`. They are
+read-only: an agent never answers them through purr.
 
 `purr comments --json` gives the same comments as objects. To address a
 comment, change the code and then run `purr resolve <id> "<one sentence>"`.

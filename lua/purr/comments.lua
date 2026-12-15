@@ -119,12 +119,12 @@ function M.wrap(text, width)
   return out
 end
 
---- The panel's comments view for file `path`: your comments on it and the
---- guide's findings (`findings`, a list) on it, in line order, file-level
+--- The panel's comments view for file `path`: your comments on it, the
+--- guide's findings (`findings`, a list) and the GitHub `threads` on it, in line order, file-level
 --- first; promoted findings show as their comment. Body wrapped to `width`.
 --- Returns { lines, hls = { { line, s, e, group } }, rows, open }:
 ---   rows[l] = { line, side, id, finding = true? } for every line of an item.
-function M.file_list(review, findings, path, width)
+function M.file_list(review, findings, path, width, threads)
   width = math.max(20, width or 60)
   local items = {}
   for _, c in ipairs(review.comments or {}) do
@@ -134,9 +134,12 @@ function M.file_list(review, findings, path, width)
     local state = f.file == path and M.finding_state(review, f)
     if state == "open" or state == "dismissed" then table.insert(items, { f = f, state = state, at = f.line or 0 }) end
   end
+  for _, x in ipairs(threads or {}) do
+    if x.file == path then table.insert(items, { g = x, at = x.fileLevel and 0 or (x.line or 0) }) end
+  end
   table.sort(items, function(a, b)
     if a.at ~= b.at then return a.at < b.at end
-    return (a.c and 0 or 1) < (b.c and 0 or 1)
+    return (a.c and 0 or a.f and 1 or 2) < (b.c and 0 or b.f and 1 or 2)
   end)
   local o = { lines = {}, hls = {}, rows = {}, open = 0 }
   local function add(text, row, group, s, e)
@@ -151,25 +154,42 @@ function M.file_list(review, findings, path, width)
   end
   for k, it in ipairs(items) do
     if k > 1 then add("") end
-    local x = it.c or it.f
-    local row = { line = (not x.fileLevel) and (x.endLine or x.line) or nil, side = x.side or "head", id = x.id,
-      finding = it.f ~= nil }
-    local done = (it.c and it.c.status == "resolved") or it.state == "dismissed"
-    if not done then o.open = o.open + 1 end
-    local kind = it.c and it.c.type or it.f.severity
-    local where = loc(x)
-    local head = ("%s  %s  %s"):format(kind, where, x.id)
-    local tail = it.c and (done and "  resolved" or "") or ("  " .. (done and "dismissed" or "AI"))
-    add(head .. tail, row, done and "PurrCommentDim" or (it.c and "PurrCommentType_" .. kind or "PurrFinding_" .. kind), 0, #kind)
-    table.insert(o.hls, { #o.lines - 1, #kind, #o.lines[#o.lines], "PurrCommentDim" })
-    if it.f then
-      for _, l in ipairs(M.wrap(it.f.title, width - 2)) do add("  " .. l, row, done and "PurrCommentDim" or "PurrFindingTitle") end
-    end
-    local body = M.wrap(x.body, width - 2)
-    if #body > 4 then body = { unpack(body, 1, 4) }; body[4] = vim.fn.strcharpart(body[4], 0, width - 3) .. "…" end
-    for _, l in ipairs(body) do add("  " .. l, row, done and "PurrCommentDim" or nil) end
-    if it.c and it.c.reply then
-      for _, l in ipairs(M.wrap("↳ " .. it.c.reply, width - 2)) do add("  " .. l, row, "PurrCommentReply") end
+    if it.g then
+      local x = it.g
+      local row = { line = not (x.fileLevel or x.outdated) and (x.endLine or x.line) or nil, side = x.side, id = x.id }
+      local where = x.fileLevel and "file" or ("L" .. x.line .. (x.endLine and ("-" .. x.endLine) or ""))
+      local tail = (x.resolved and "  resolved" or "") .. (x.outdated and "  outdated" or "")
+      local head = ("github  %s  @%s%s"):format(where, x.comments[1].author, tail)
+      add(head, row, (x.resolved or x.outdated) and "PurrCommentDim" or "PurrGithub", 0, 6)
+      table.insert(o.hls, { #o.lines - 1, 6, #head, "PurrCommentDim" })
+      if not x.resolved then o.open = o.open + 1 end
+      local body = M.wrap(vim.trim(x.comments[1].body), width - 2)
+      if #body > 4 then body = { unpack(body, 1, 4) }; body[4] = vim.fn.strcharpart(body[4], 0, width - 3) .. "…" end
+      for _, l in ipairs(body) do add("  " .. l, row, x.resolved and "PurrCommentDim" or nil) end
+      if #x.comments > 1 then
+        add(("  ↳ %d repl%s"):format(#x.comments - 1, #x.comments == 2 and "y" or "ies"), row, "PurrCommentReply")
+      end
+    else
+      local x = it.c or it.f
+      local row = { line = (not x.fileLevel) and (x.endLine or x.line) or nil, side = x.side or "head", id = x.id,
+        finding = it.f ~= nil }
+      local done = (it.c and it.c.status == "resolved") or it.state == "dismissed"
+      if not done then o.open = o.open + 1 end
+      local kind = it.c and it.c.type or it.f.severity
+      local where = loc(x)
+      local head = ("%s  %s  %s"):format(kind, where, x.id)
+      local tail = it.c and (done and "  resolved" or "") or ("  " .. (done and "dismissed" or "AI"))
+      add(head .. tail, row, done and "PurrCommentDim" or (it.c and "PurrCommentType_" .. kind or "PurrFinding_" .. kind), 0, #kind)
+      table.insert(o.hls, { #o.lines - 1, #kind, #o.lines[#o.lines], "PurrCommentDim" })
+      if it.f then
+        for _, l in ipairs(M.wrap(it.f.title, width - 2)) do add("  " .. l, row, done and "PurrCommentDim" or "PurrFindingTitle") end
+      end
+      local body = M.wrap(x.body, width - 2)
+      if #body > 4 then body = { unpack(body, 1, 4) }; body[4] = vim.fn.strcharpart(body[4], 0, width - 3) .. "…" end
+      for _, l in ipairs(body) do add("  " .. l, row, done and "PurrCommentDim" or nil) end
+      if it.c and it.c.reply then
+        for _, l in ipairs(M.wrap("↳ " .. it.c.reply, width - 2)) do add("  " .. l, row, "PurrCommentReply") end
+      end
     end
   end
   return o
@@ -272,6 +292,37 @@ function M.finding_box(f, width, state, collapsed)
   return out
 end
 
+--- The virtual lines of a GitHub review thread's box: "GitHub · @author · n replies", the first comment and
+--- the replies' first lines. Resolved: one dim line. `collapsed`: one line, "▸ GitHub @author  first line".
+function M.github_box(x, width, collapsed)
+  local indent = { " ", "Normal" }
+  local first = x.comments[1]
+  local function cut(t)
+    if vim.fn.strdisplaywidth(t) <= width then return t end
+    return vim.fn.strcharpart(t, 0, width - 1) .. "…"
+  end
+  if x.resolved then
+    local line = vim.split(vim.trim(first.body), "\n", { plain = true })[1] or ""
+    return { { indent, { cut(("✓ GitHub @%s · resolved  %s"):format(first.author, line)), "PurrCommentDim" } } }
+  end
+  if collapsed then return folded(("GitHub @%s"):format(first.author), "PurrGithub", vim.trim(first.body), width) end
+  local inner = width - 4
+  local n = #x.comments - 1
+  local out, head, row = bar_box(width, "PurrGithub", "PurrGithubBg")
+  head(("GitHub · @%s%s"):format(first.author, n > 0 and (" · %d repl%s"):format(n, n == 1 and "y" or "ies") or ""),
+    "PurrGithub", x.id)
+  local body = M.wrap(vim.trim(first.body), inner)
+  if #body > 6 then body = { unpack(body, 1, 6) }; body[6] = vim.fn.strcharpart(body[6], 0, inner - 1) .. "…" end
+  for _, l in ipairs(body) do row(l, "PurrCommentBody") end
+  for k = 2, #x.comments do
+    local c = x.comments[k]
+    local l = ("↳ @%s: %s"):format(c.author, vim.split(vim.trim(c.body), "\n", { plain = true })[1] or "")
+    if vim.fn.strdisplaywidth(l) > inner then l = vim.fn.strcharpart(l, 0, inner - 1) .. "…" end
+    row(l, "PurrCommentReply")
+  end
+  return out
+end
+
 --- The virtual lines of a file's guide summary (and check) under its header.
 function M.summary_lines(e, width)
   local out = {}
@@ -310,10 +361,10 @@ function M.section_box(sec, width, collapsed)
 end
 
 --- Collapsed boxes live on the session (not saved):
---- { ["c:<id>"|"f:<id>"|"s:<id>"] = true }. `kind`: nil a comment, true (or
---- "f") a finding, "s" a guide section.
+--- { ["c:<id>"|"f:<id>"|"s:<id>"|"g:<id>"] = true }. `kind`: nil a comment, true (or
+--- "f") a finding, "s" a guide section, "g" a GitHub thread.
 local function fold_key(item, kind)
-  return (kind == "s" and "s:" or kind and "f:" or "c:") .. item.id
+  return (kind == "s" and "s:" or kind == "g" and "g:" or kind and "f:" or "c:") .. item.id
 end
 
 function M.is_collapsed(session, item, kind)
@@ -322,12 +373,13 @@ end
 
 --- Collapse the boxes of `comments`, `findings` and guide `sections`; expand
 --- them when they are all collapsed already. Returns true when they end up collapsed.
-function M.set_collapsed(session, comments, findings, sections)
+function M.set_collapsed(session, comments, findings, sections, threads)
   session.collapsed = session.collapsed or {}
   local keys = {}
   for _, c in ipairs(comments) do table.insert(keys, fold_key(c)) end
   for _, f in ipairs(findings) do table.insert(keys, fold_key(f, true)) end
   for _, x in ipairs(sections or {}) do table.insert(keys, fold_key(x, "s")) end
+  for _, x in ipairs(threads or {}) do table.insert(keys, fold_key(x, "g")) end
   local all = #keys > 0
   for _, k in ipairs(keys) do all = all and session.collapsed[k] == true end
   for _, k in ipairs(keys) do session.collapsed[k] = (not all) or nil end
@@ -360,6 +412,7 @@ function M.set_hl()
   set("PurrGuideCheck", "DiagnosticInfo")
   set("PurrSectionBorder", "DiagnosticInfo")
   set("PurrSectionTitle", "Title")
+  set("PurrGithub", "Special")
   -- the background of each box: its colour mixed into Normal (about 10%)
   local hl = require("purr.hl")
   local function bg(name, from)
@@ -368,6 +421,7 @@ function M.set_hl()
   for _, t in ipairs(M.types) do bg("PurrCommentBg_" .. t, "PurrCommentType_" .. t) end
   for _, sev in ipairs({ "required", "optional", "nit" }) do bg("PurrFindingBg_" .. sev, "PurrFinding_" .. sev) end
   bg("PurrSectionBg", "PurrSectionBorder")
+  bg("PurrGithubBg", "PurrGithub")
 end
 
 vim.api.nvim_create_autocmd("ColorScheme", {
@@ -503,10 +557,10 @@ function M.dismiss(st, id)
   end)
 end
 
---- `<CR>` on a box: a float listing comments `list` and guide `findings`
---- (`st` = { session, review }); e/d/x on comments, p/x on findings, a, q.
-function M.float(st, list, findings)
-  findings = findings or {}
+--- `<CR>` on a box: a float listing comments `list`, guide `findings` and GitHub `threads` whole
+--- (`st` = { session, review }); e/d/x on comments, p/x on findings, o on threads, a, q.
+function M.float(st, list, findings, threads)
+  findings, threads = findings or {}, threads or {}
   local width = math.max(50, math.min(80, vim.api.nvim_win_get_width(0) - 8))
   local lines, owner, hls = {}, {}, {}
   local function add(text, who, group)
@@ -525,6 +579,15 @@ function M.float(st, list, findings)
       for _, b in ipairs(vim.split(f.suggestion, "\n", { plain = true })) do add("    " .. b, who, "PurrFindingSuggestion") end
     end
   end
+  for _, x in ipairs(threads) do
+    local who = { thread = x }
+    add(("GitHub %s · %s · %s"):format(x.id, x.resolved and "resolved" or "open", require("purr.github").location(x)),
+      who, "PurrGithub")
+    for _, c in ipairs(x.comments) do
+      add(("  @%s%s"):format(c.author, c.at and ("  " .. c.at:sub(1, 10)) or ""), who, "PurrCommentDim")
+      for _, b in ipairs(M.wrap(vim.trim(c.body), width - 4)) do add("    " .. b, who) end
+    end
+  end
   for _, c in ipairs(list) do
     local who = { comment = c.id }
     add(("%s · %s · %s · %s"):format(c.id, c.type, c.status, M.location(c)), who, "PurrCommentType_" .. c.type)
@@ -539,10 +602,11 @@ function M.float(st, list, findings)
   for _, h in ipairs(hls) do vim.api.nvim_buf_set_extmark(buf, ns, h[1], 0, { line_hl_group = h[2] }) end
   local code_win = vim.api.nvim_get_current_win()
   local footer = #findings > 0 and " p make it yours · x dismiss · e d x on comments · a ask · q "
+    or #list == 0 and " o open on GitHub · q close "
     or " e edit · d delete · x resolve · a ask · q close "
   local win = vim.api.nvim_open_win(buf, true, { relative = "cursor", row = 1, col = 0, width = width,
     height = math.min(#lines, 15), border = "rounded", style = "minimal",
-    title = #findings > 0 and " findings and comments " or " comments ",
+    title = #findings > 0 and " findings and comments " or #list == 0 and " GitHub " or " comments ",
     footer = { { footer, "PurrCommentDim" } }, footer_pos = "right" })
   local function close() if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end end
   local function who() return owner[vim.api.nvim_win_get_cursor(win)[1]] or {} end
@@ -550,6 +614,7 @@ function M.float(st, list, findings)
   local function on_comment(fn)
     return function()
       local w = who()
+      if w.thread then return notify("a GitHub thread: o opens it on GitHub") end
       if not w.comment then return notify("an AI finding: p makes it your comment, x dismisses it") end
       fn(w.comment)
     end
@@ -570,8 +635,15 @@ function M.float(st, list, findings)
       if i then table.remove(review.comments, i) end
     end)
   end), o)
+  vim.keymap.set("n", "o", function()
+    local w = who()
+    if not w.thread then return notify("o opens a GitHub thread") end
+    local url = w.thread.comments[1] and w.thread.comments[1].url
+    if url then vim.ui.open(url) end
+  end, o)
   vim.keymap.set("n", "x", function()
     local w = who()
+    if w.thread then return notify("a GitHub thread: resolve it on GitHub (o opens it)") end
     close()
     if w.finding then return M.dismiss(st, w.finding) end
     change(st, function(review)
@@ -601,17 +673,20 @@ end
 --- Redraw the boxes.
 function M.redraw() require("purr.overlay").refresh() end
 
---- Collapse (or expand) `comments`, `findings` and guide `sections`; with
+--- Collapse (or expand) `comments`, `findings`, guide `sections` and GitHub `threads`; with
 --- `all`, every box of the session instead. Notifies when there is nothing to collapse.
-function M.collapse(session, comments, findings, all, sections)
-  sections = sections or {}
+function M.collapse(session, comments, findings, all, sections, threads)
+  sections, threads = sections or {}, threads or {}
   if all then
     comments = session.review and session.review.comments or {}
     findings = session.guide and session.guide.findings or {}
     sections = session.sections or {}
+    threads = session.github and session.github.threads or {}
   end
-  if #comments + #findings + #sections == 0 then return notify(all and "no comments" or "no comment or finding on this line") end
-  M.set_collapsed(session, comments, findings, sections)
+  if #comments + #findings + #sections + #threads == 0 then
+    return notify(all and "no comments" or "no comment or finding on this line")
+  end
+  M.set_collapsed(session, comments, findings, sections, threads)
   M.redraw()
 end
 

@@ -210,7 +210,8 @@ function M.file_of(buf)
   end
 end
 
---- The guide's findings are boxed like comments; this tells them apart.
+--- The guide's findings and GitHub's threads are boxed like comments; this tells them apart: true for a
+--- finding, "g" for a GitHub thread (the `kind` comments.is_collapsed takes).
 local is_finding = setmetatable({}, { __mode = "k" })
 
 --- A box's virtual lines for comment or finding `c`.
@@ -230,6 +231,7 @@ end
 
 local function box(c, width)
   local s = M.state.session
+  if is_finding[c] == "g" then return M.full(cm().github_box(c, width, cm().is_collapsed(s, c, "g"))) end
   if is_finding[c] then
     return M.full(cm().finding_box(c, width, cm().finding_state(s.review, c), cm().is_collapsed(s, c, true)))
   end
@@ -264,6 +266,13 @@ local function place_comments(st, f, side, marks, line_count)
   for _, x in ipairs(st.session.guide and st.session.guide.findings or {}) do
     is_finding[x] = true
     table.insert(items, x)
+  end
+  -- GitHub threads on lines of this head; an outdated one is only listed (panel, overview)
+  for _, x in ipairs(st.session.github and st.session.github.threads or {}) do
+    if not x.outdated then
+      is_finding[x] = "g"
+      table.insert(items, x)
+    end
   end
   for _, c in ipairs(items) do
     if c.file == f.path or (is_finding[c] and c.file == f.old_path and side == "base") then
@@ -856,8 +865,9 @@ function M.enter()
   local list = M.comments_at(vim.api.nvim_get_current_buf(), vim.api.nvim_win_get_cursor(0)[1])
   if #list == 0 then return false end
   local comments = vim.tbl_filter(function(c) return not is_finding[c] end, list)
-  local findings = vim.tbl_filter(function(c) return is_finding[c] end, list)
-  cm().float(ost(), comments, findings)
+  local findings = vim.tbl_filter(function(c) return is_finding[c] == true end, list)
+  local threads = vim.tbl_filter(function(c) return is_finding[c] == "g" end, list)
+  cm().float(ost(), comments, findings, threads)
   return true
 end
 
@@ -886,7 +896,7 @@ function M.collapse(all)
   local x = M.box_near(vim.api.nvim_get_current_buf(), vim.api.nvim_win_get_cursor(0)[1])
   if not x then return notify("no comment, finding or section box here") end
   cm().collapse(s, x.kind == nil and { x.item } or {}, x.kind == true and { x.item } or {}, false,
-    x.kind == "s" and { x.item } or {})
+    x.kind == "s" and { x.item } or {}, x.kind == "g" and { x.item } or {})
 end
 
 --- ]n / [n in a real buffer.

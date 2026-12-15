@@ -38,6 +38,8 @@ M.defaults = {
   guide_model = "opus",
   -- A PR opened without a guide: "ask" offers to write one, "auto" starts :Purr guide, false does nothing.
   guide = "ask",
+  -- A PR's review threads and conversation on GitHub, fetched with gh when it opens and on :Purr refresh.
+  github = true,
 }
 M.config = vim.deepcopy(M.defaults)
 
@@ -123,7 +125,22 @@ local function load(s)
   s.review = store.read_review(s.home, t.key) or { viewed = {}, comments = {}, dismissed = {} }
   s.model = model.build(s.files, s.review.viewed)
   s.from_disk = not t.head or git.rev_parse(s.top, "HEAD") == (t.headOid or git.rev_parse(s.top, t.head))
+  -- the last copy of the PR's GitHub threads, until a fetch brings new ones
+  s.github = t.kind == "pr" and M.config.github and require("purr.github").read(s.home, t.key) or nil
   require("purr.ask").load(s)
+end
+
+--- Fetch the open PR's GitHub threads in the background and redraw when they land.
+function M.fetch_github()
+  local s = M.session
+  if not (s and s.target.kind == "pr" and M.config.github) then return end
+  require("purr.github").fetch(s.top, s.home, s.target, function(gh, err)
+    if M.session ~= s then return end
+    if not gh then return M.notify("GitHub threads: " .. err, vim.log.levels.WARN) end
+    s.github = gh
+    require("purr.overlay").refresh()
+    require("purr.panel").render()
+  end)
 end
 
 --- :Purr [target]: resolve (in `cwd`, default the current directory) and start
@@ -160,6 +177,7 @@ function M.open(words, cwd)
   require("purr.panel").open(s, "files")
   if s.sections then ov.open_step(1) else ov.open_file(ov.order(s)[1]) end
   if s.target.kind == "pr" then require("purr.overview").show() end
+  M.fetch_github()
   M.offer_guide(s)
   return s
 end
@@ -422,7 +440,8 @@ function M.command(words, o)
   if needs_session[sub] and not M.session then return notify("no review open: :Purr [target]", vim.log.levels.WARN) end
   local ov = require("purr.overlay")
   if sub == "refresh" then
-    return M.refresh()
+    M.refresh()
+    return M.fetch_github()
   elseif sub == "close" then
     return M.close()
   elseif sub == "clean" then

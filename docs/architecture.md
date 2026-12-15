@@ -75,6 +75,7 @@ lua/purr/comments.lua    comment model (pure), boxes, floats, comments.md
 lua/purr/ask.lua         chats: prompt, claude args, stream parser (pure), UI
 lua/purr/guidegen.lua    :Purr guide: prompt and JSON extraction (pure), the background claude run
 lua/purr/submit.lua      GitHub review: payload (pure), submit buffer, gh api
+lua/purr/github.lua      a PR's threads and conversation on GitHub: graphql query, parse (pure), the cache
 lua/purr/cli.lua         bin/purr subcommands
 lua/purr/health.lua      :checkhealth purr
 skills/                  Claude Code skills (purr-guide, purr-address); purr-guide/guide.md is
@@ -107,7 +108,12 @@ where you can.
    `review.json`: re-read it, change it, write it, then
    `init.review_changed(review)` redraws the overlay and the panel. Re-reading first keeps
    a `purr resolve` that ran in between.
-5. `init.watch` watches `.purr/<key>/` (`vim.uv` fs events) while the
+5. For a PR, `load` takes the last copy of its GitHub threads
+   (`github.json`) and `init.fetch_github` fetches new ones in the
+   background (on open and `:Purr refresh`), redrawing when they land. The
+   overlay boxes threads like comments (`overlay.place_comments`, kind `"g"`);
+   outdated ones are only listed.
+6. `init.watch` watches `.purr/<key>/` (`vim.uv` fs events) while the
    session is open. When `guide.json` or `review.json` changes and the new
    text is neither what the session last saw nor what this Neovim wrote
    (`store.written`), it came from an agent: `init.refresh` re-diffs and

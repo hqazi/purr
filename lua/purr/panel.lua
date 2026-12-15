@@ -235,7 +235,7 @@ function M.render_comments()
   cm.set_hl()
   local lines, hls
   if f then
-    local o = cm.file_list(s.review, s.guide and s.guide.findings, f.path, width)
+    local o = cm.file_list(s.review, s.guide and s.guide.findings, f.path, width, s.github and s.github.threads)
     local head = { f.path, #o.lines == 0 and "No comments on this file yet" or ("%d open"):format(o.open), "" }
     lines, hls = vim.list_extend(head, o.lines), { { 0, 0, #f.path, "PurrPanelTitle" }, { 1, 0, #head[2], "PurrPanelDim" } }
     if #o.lines == 0 then
