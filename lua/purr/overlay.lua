@@ -940,7 +940,9 @@ function M.help_lines(keys, chat)
   add("On changed files", file)
   add("In the panel", { { "<Tab>", "next view" }, { "<CR>", "open" }, { "q", "hide" }, { "R", "refresh" },
     { keys.help, "this list" } })
-  add("In the chat", { { chat and chat.cancel, "stop the answer" }, { chat and chat.history, "every chat so far" } })
+  add("In the chat", { { chat and chat.cancel, "stop the answer (either window)" },
+    { chat and chat.history, "every chat so far" }, { "<CR>", "send, in the input (<CR> in insert is a newline)" },
+    { "<C-s>", "send, from insert or normal mode" }, { "<CR>", "open the file:line, in the transcript" } })
   local width = 0
   for _, r in ipairs(rows) do if r[2] then width = math.max(width, #r[1]) end end
   local lines = {}
@@ -1105,6 +1107,7 @@ local function tint(group, alpha, use_fg)
   if not d.bg or use_fg then alpha = alpha / 2.5 end
   return normal and M.blend(c, normal, alpha) or c
 end
+M.tint = tint
 
 function M.set_highlights()
   local function set(name, spec, link)

@@ -211,10 +211,16 @@ to open; `:Purr reviews!` to remove one), `:Purr clean` and `:Purr close`.
 In the comment float, `<C-t>` cycles the type and `<C-s>` or `:w` saves. In
 the list float (`<CR>` on a box), `e` edits, `d` deletes and `x` resolves.
 On an AI finding, `p` turns it into your own comment and `x` dismisses it.
-In the chat, `<CR>` on a file reference such as `app/authz.py:8` opens
-that file at that line in the code window, `<C-c>` stops a running answer
-and `H` switches to the chat history (every chat in the review, newest last): `<CR>` on one opens its
-lines in the code window and its chat in the panel; `H` goes back.
+The chat is a read-only transcript with an input box under it. Type the
+question in the input and send it with `<CR>` (normal mode) or `<C-s>`
+(insert or normal mode); `<CR>` in insert mode adds a line. The transcript
+follows the answer while its cursor is on the last line; scroll up to read
+and it stays put, `G` picks it up again. In the transcript, `<CR>` on a
+file reference such as `app/authz.py:8` opens that file at that line in the
+code window. In both, `<C-c>` stops a running answer and `H` switches to
+the chat history (every chat in the review, newest last): `<CR>` on one
+opens its lines in the code window and its chat in the panel; `H` goes
+back.
 
 ![A chat about two selected lines in the Purr panel, next to the file with its AI finding](docs/chat.png)
 

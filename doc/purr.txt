@@ -145,12 +145,21 @@ time; its statusline shows `files comments chat`.
              goes to the line of the one under the cursor.
   chat       the chat with Claude (|purr-chat|).
 
-In the panel <Tab> cycles the views, q hides it, R refreshes. In the chat
-<CR> on a file reference (path:line, path:line-end, path#L<line> or a
-path) opens it at that line in the code window; elsewhere <CR> moves down
-as usual. <C-c> stops the running answer and H shows the chat history:
-every chat of the review, one per line. <CR> on one opens its lines in the code window
-and its chat in the panel; H goes back to the chat.
+In the panel <Tab> cycles the views, q hides it, R refreshes.
+
+The chat is a read-only transcript; an input window under it (3 lines,
+growing to 10) takes the question, its winbar says what it is about and
+the model. In the input, <CR> in normal mode or <C-s> sends and <CR> in
+insert mode is a newline; the input clears and keeps the focus. A
+half-typed question stays with its thread. The transcript follows the
+answer while its cursor is on the last line; move up and it stays, G
+picks it up again. In the transcript <CR> on a file reference (path:line,
+path:line-end, path#L<line> or a path) opens it at that line in the code
+window; elsewhere <CR> moves down as usual. In both windows <C-c> stops the
+running answer, q and <Tab> work as in the panel, and H shows the chat
+history: every chat of the review, one per line. <CR> on one opens its
+lines in the code window and its chat in the panel; H goes back to the
+chat.
 
                                                                *purr-overview*
 The overview is a dashboard of the whole review in a tab page of its own:
@@ -177,8 +186,10 @@ flow step or a comment opens it in the review's code window; q and
 :[range]Purr comment[!]   Comment on the line or range; ! on the file.
 :[range]Purr ask[!] [question]                                   *purr-chat*
     Ask Claude about the line or range, in the panel's chat. ! uses the
-    stronger model. Type below the answer and :w (or <C-s>) to follow up;
-    <C-c> stops. A fresh read-only `claude -p` per thread, `--resume` after.
+    stronger model. Type a follow-up in the input under the chat and send it
+    with <CR> or <C-s>; <C-c> stops. In the chat or its input, :Purr ask
+    {question} sends {question} as a follow-up. A fresh read-only
+    `claude -p` per thread, `--resume` after.
 :Purr chat       Show / hide the chat in the panel.
 :Purr threads    The chats in the quickfix list.
 :Purr overview   The overview in its own tab, or back to the review.

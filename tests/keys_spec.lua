@@ -78,8 +78,10 @@ describe("with prefix = ','", function()
     local panel = require("purr.panel")
     local pbuf = vim.api.nvim_win_get_buf(panel.win())
     assert.equal("purr: next panel view", map(pbuf, "<Tab>").desc)
-    local chat = require("purr.ask").buf and require("purr.ask").buf() or nil
-    if chat then assert.equal("purr: next panel view", map(chat, "<Tab>").desc) end
+    local ask = require("purr.ask")
+    for _, b in ipairs({ ask.buf(), ask.input_buf() }) do
+      assert.equal({ "purr: next panel view", "purr: the keys" }, { map(b, "<Tab>").desc, map(b, "g?").desc })
+    end
   end)
 
   it("which-key gets the prefix as the group purr on the buffer", function()

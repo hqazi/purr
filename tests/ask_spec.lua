@@ -119,16 +119,20 @@ describe("ask (pure)", function()
       { role = "assistant", model = "sonnet", text = "a", usage = { input = 1, output = 2 } },
       { role = "user", text = "q2" },
     } }
-    local lines = { "T1 · x:1", "", "## You", "q1", "", "## Claude · sonnet", "_› Read x_", "a", "", "_(no answer)_",
-      "", "## You", "q2", "", "## Claude · opus", "so far" }
+    local lines = { "## You", "q1", "## Claude · sonnet", "_› read 3 files, grep 1_", "a", "", "_(no answer)_",
+      "## You", "q2", "more", "## Claude · opus", "_› Read x_", "so far" }
     local u = t.messages[2].usage
-    assert.equal({ { row = 2, kind = "you" }, { row = 5, kind = "claude", model = "sonnet", usage = u },
-      { row = 6, kind = "tool" }, { row = 9, kind = "note" }, { row = 11, kind = "you" },
-      { row = 14, kind = "claude", model = "opus" } }, ask.decorations(lines, t))
-    lines = { "## You", "q1", "", "## Claude", "a", "", "## You", "" }
-    assert.equal({ row = 7, kind = "input", empty = true }, ask.decorations(lines, t)[4])
-    lines[8] = "typed"
-    assert.equal(false, ask.decorations(lines, t)[4].empty)
+    assert.equal({ { row = 0, kind = "you" }, { row = 1, kind = "you_text" },
+      { row = 2, kind = "claude", model = "sonnet", usage = u }, { row = 3, kind = "tool" }, { row = 6, kind = "note" },
+      { row = 7, kind = "you" }, { row = 8, kind = "you_text" }, { row = 9, kind = "you_text" },
+      { row = 10, kind = "claude", model = "opus" }, { row = 11, kind = "tool" } }, ask.decorations(lines, t))
+  end)
+
+  it("sums up an answer's tools in one line", function()
+    assert.equal("", ask.tools_summary(nil))
+    assert.equal("read 1 file", ask.tools_summary({ "Read" }))
+    assert.equal("read 3 files, grep 1", ask.tools_summary({ "Read", "Grep", "Read", "Read" }))
+    assert.equal("grep 2, read 2 files, glob 1", ask.tools_summary({ "Grep", "Read", "Read", "Glob", "Grep" }))
   end)
 
   it("finds the file reference under the cursor", function()
@@ -146,18 +150,24 @@ describe("ask (pure)", function()
     assert.equal(nil, ask.ref_at("a.lua:3 and more", 10), "past the reference")
   end)
 
-  it("renders a transcript and reads the question under the last You", function()
+  it("renders a transcript without an input in it; names the question's target", function()
     local t = { messages = {
       { role = "user", text = "q1" },
-      { role = "assistant", model = "sonnet", text = "a1\na2", usage = { input = 1, cached = 0, output = 2 } },
+      { role = "assistant", model = "sonnet", text = "a1\na2", usage = { input = 1, cached = 0, output = 2 },
+        tools = { "Read", "Grep", "Read" } },
       { role = "user", text = "q2" },
       { role = "assistant", model = "opus", text = "", note = "cancelled" },
+      { role = "user", text = "q3" },
+      { role = "assistant", model = "opus", text = "partly", note = "error" },
     } }
-    assert.equal({ "## You", "q1", "", "## Claude · sonnet", "a1", "a2", "",
-      "## You", "q2", "", "## Claude · opus", "", "_(cancelled)_", "", "## You", "" }, ask.render(t))
-    assert.equal({ "## You", "q", "", "## Claude · opus", "so far" },
+    assert.equal({ "## You", "q1", "## Claude · sonnet", "_› read 2 files, grep 1_", "a1", "a2",
+      "## You", "q2", "## Claude · opus", "_(cancelled)_",
+      "## You", "q3", "## Claude · opus", "partly", "", "_(error)_" }, ask.render(t))
+    assert.equal({ "## You", "q", "## Claude · opus", "so far" },
       ask.render({ messages = { { role = "user", text = "q" } } }, "opus", "so far"))
-    assert.equal("next\nquestion", ask.input({ "## You", "old", "## Claude", "x", "## You", "", "next", "question", "" }))
+    assert.equal({}, ask.render({ messages = {} }))
+    assert.equal("Ask about a.lua:8-12 (base) · sonnet",
+      ask.input_title({ anchor = { file = "a.lua", startLine = 8, endLine = 12, side = "base" } }, "sonnet"))
   end)
 end)
 
@@ -177,6 +187,8 @@ vim.fn.writefile({
   "n=$(( $(cat \"$d/n\" 2>/dev/null || echo 0) + 1 )); echo $n > \"$d/n\"",
   "printf '%s\\n' \"$@\" > \"$d/args.$n\"; pwd > \"$d/cwd.$n\"; cat > \"$d/stdin.$n\"",
   "if [ -f \"$d/hang\" ]; then head -n 1 " .. vim.fn.shellescape(FIXTURE) .. "; exec sleep 30; fi",
+  "if [ -f \"$d/slow\" ]; then while IFS= read -r l; do printf '%s\\n' \"$l\"; sleep 0.05; done < "
+    .. vim.fn.shellescape(FIXTURE) .. "; exit; fi",
   "cat " .. vim.fn.shellescape(FIXTURE),
 }, stub)
 vim.fn.setfperm(stub, "rwxr-xr-x")
@@ -185,6 +197,8 @@ local function args(n) return vim.fn.readfile(("%s/args.%d"):format(stub_dir, n)
 local function stdin(n) return read(("%s/stdin.%d"):format(stub_dir, n)) end
 local function idle() return vim.wait(5000, function() return next(ask.runs) == nil end, 10) end
 local function chat() return vim.api.nvim_buf_get_lines(ask.buf(), 0, -1, false) end
+local function input() return vim.api.nvim_buf_get_lines(ask.input_buf(), 0, -1, false) end
+local function type_input(lines) vim.api.nvim_buf_set_lines(ask.input_buf(), 0, -1, false, lines) end
 local function golden(name, text)
   local path = root .. "/tests/golden/" .. name
   if os.getenv("PURR_GOLDEN") then vim.fn.writefile(vim.split(text, "\n"), path) end
@@ -198,11 +212,18 @@ local function chat_marks(name)
     { details = true })) do
     local d = m[4]
     table.insert(out, { row = m[2], virt_text = d.virt_text and join(d.virt_text), hl_group = d.hl_group,
+      line_hl_group = d.line_hl_group, above = d.virt_lines_above,
       virt_lines = d.virt_lines and table.concat(vim.tbl_map(join, d.virt_lines), "\n") })
   end
   return out
 end
 local function live() return chat_marks("purr.chat.live") end
+--- The placeholder drawn on the input.
+local function placeholder()
+  local ms = vim.api.nvim_buf_get_extmarks(ask.input_buf(), vim.api.nvim_get_namespaces()["purr.chat.input"], 0, -1,
+    { details = true })
+  return ms[1] and table.concat(vim.tbl_map(function(c) return c[1] end, ms[1][4].virt_text))
+end
 local function marks(b)
   local out = {}
   for _, m in ipairs(vim.api.nvim_buf_get_extmarks(b, ask.ns, 0, -1, { details = true })) do
@@ -249,8 +270,18 @@ describe("chat in real files", function()
     code = edit("app/handlers/notebooks.py", 1)
     vim.cmd("26,29Purr ask Why does search no longer filter?")
     assert.equal("chat", panel.state.view)
-    assert.equal(panel.win(), vim.api.nvim_get_current_win())
-    assert.truthy(vim.b.purr_chat)
+    -- the cursor is in the input, a split under the panel
+    local iw = panel.input()
+    assert.truthy(iw, "the input window")
+    assert.equal(iw, vim.api.nvim_get_current_win())
+    assert.truthy(vim.b.purr_chat_input)
+    local pp, ip = vim.api.nvim_win_get_position(panel.win()), vim.api.nvim_win_get_position(iw)
+    assert.equal(pp[2], ip[2], "same column")
+    assert.truthy(ip[1] > pp[1], "below the panel")
+    assert.equal(panel.INPUT_MIN, vim.api.nvim_win_get_height(iw))
+    assert.equal("%#PurrChatDim#Ask about app/handlers/notebooks.py:26-29 · sonnet", vim.wo[iw].winbar)
+    -- the transcript is read-only and has nothing to write
+    assert.equal({ false, "nofile" }, { vim.bo[ask.buf()].modifiable, vim.bo[ask.buf()].buftype })
     assert.truthy(idle(), "the run finished")
     assert.equal(1, calls())
     local a = args(1)
@@ -263,29 +294,51 @@ describe("chat in real files", function()
       "--diff-algorithm=myers", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3",
       purr.session.target.base, purr.session.target.head, "--" }, { cwd = dir, text = true }):wait().stdout
     assert.equal(want, read(dir .. "/.purr/branch-feature-notebook-members/diff.patch") .. "\n")
+    -- the transcript: the turns, no title, no blank lines between turns, the
+    -- answer's tool calls folded into one line, no empty ## You at the end
     local l = chat()
-    assert.equal({ "T1 · app/handlers/notebooks.py:26-29", "", "## You",
-      "Why does search no longer filter?", "", "## Claude · sonnet" }, vim.list_slice(l, 1, 6))
-    assert.equal(vim.split(ANSWER, "\n"), vim.list_slice(l, 7, 9))
-    assert.equal({ "", "## You", "" }, vim.list_slice(l, #l - 2))
-    -- drawn over the text: the anchored code under the title, the headers with the usage, the input hint
+    assert.equal({ "", "## You", "Why does search no longer filter?", "## Claude · sonnet", "_› read 1 file_" },
+      vim.list_slice(l, 1, 5))
+    assert.equal(vim.split(ANSWER, "\n"), vim.list_slice(l, 6))
+    -- drawn over the text: the title on the winbar, the anchored code above the first turn, the headers
+    -- with the usage and a blank line above each turn, the question tinted, the tool line dim
+    assert.equal("%#PurrChatTitle#T1 · app/handlers/notebooks.py:26-29", vim.wo[panel.win()].winbar)
     local d = chat_marks("purr.chat")
-    assert.equal({ 0, "PurrChatTitle" }, { d[1].row, d[1].hl_group })
-    assert.equal(table.concat({ "26 │ @route(\"GET\", \"/notebooks/search\")",
+    local function at(row, field)
+      local v = {}
+      for _, m in ipairs(d) do if m.row == row and m[field] then table.insert(v, m[field]) end end
+      return v
+    end
+    assert.equal({ { "▍ You " }, { "▍ Claude · sonnet ", "8.5k tokens · $0.012" } },
+      { at(1, "virt_text"), at(3, "virt_text") })
+    assert.equal({ { "PurrChatYouBg" }, { "PurrChatYouBg" }, {} },
+      { at(1, "line_hl_group"), at(2, "line_hl_group"), at(3, "line_hl_group") })
+    assert.equal({ { table.concat({ "26 │ @route(\"GET\", \"/notebooks/search\")",
       "27 │ def search_notebooks(request, repo: NotebookRepo, q: str):",
       "28 │     notebooks = repo.search(team_id=request.team_id, text=q)",
-      "29 │     return NotebookList(items=[NotebookOut.from_row(n) for n in notebooks])" }, "\n"), d[1].virt_lines)
-    local texts = vim.tbl_map(function(m) return m.virt_text end, vim.list_slice(d, 2))
-    assert.equal({ "▍ You ", "▍ Claude · sonnet ", "8.5k tokens · $0.012", "▍ You " }, texts)
-    assert.equal({ { row = #l - 1, virt_text = "Ask a follow-up · <C-s> sends" } }, live())
-    vim.api.nvim_buf_set_lines(0, -2, -1, false, { "x" })
-    vim.api.nvim_exec_autocmds("TextChanged", { buffer = 0 })
-    assert.equal({}, live(), "typing hides the hint")
-    vim.api.nvim_buf_set_lines(0, -2, -1, false, { "" })
-    vim.api.nvim_exec_autocmds("TextChanged", { buffer = 0 })
-    assert.equal(1, #live())
-    assert.equal({ 2, 0, "conceallevel", "list:-1" }, { vim.wo.conceallevel, vim.o.concealcursor == "" and 0 or 1,
-      "conceallevel", vim.wo.breakindentopt })
+      "29 │     return NotebookList(items=[NotebookOut.from_row(n) for n in notebooks])", " " }, "\n") }, { true } },
+      { at(1, "virt_lines"), at(1, "above") })
+    assert.equal({ {}, { " " }, { true }, { "PurrChatDim" } },
+      { at(0, "virt_lines"), at(3, "virt_lines"), at(3, "above"), at(4, "hl_group") })
+    assert.truthy(vim.api.nvim_get_hl(0, { name = "PurrChatYouBg" }).bg or vim.api.nvim_get_hl(0, { name = "PurrChatYouBg" }).link)
+    assert.equal({}, live())
+    assert.equal({ "" }, input())
+    assert.equal("Ask a follow-up · <CR> sends", placeholder())
+    type_input({ "x" })
+    vim.api.nvim_exec_autocmds("TextChanged", { buffer = ask.input_buf() })
+    assert.equal(nil, placeholder(), "typing hides the placeholder")
+    -- the input grows with its text, up to INPUT_MAX lines
+    local many = {}
+    for i = 1, 20 do many[i] = "line " .. i end
+    type_input(many)
+    vim.api.nvim_exec_autocmds("TextChanged", { buffer = ask.input_buf() })
+    assert.equal(panel.INPUT_MAX, vim.api.nvim_win_get_height(iw))
+    type_input({ "" })
+    vim.api.nvim_exec_autocmds("TextChanged", { buffer = ask.input_buf() })
+    assert.equal({ panel.INPUT_MIN, "Ask a follow-up · <CR> sends" }, { vim.api.nvim_win_get_height(iw), placeholder() })
+    local pw = panel.win()
+    assert.equal({ 2, true, "list:-1" }, { vim.wo[pw].conceallevel, vim.wo[pw].concealcursor == "",
+      vim.wo[pw].breakindentopt })
     assert.matches("T1 answered", notes[#notes].msg)
     local t = store.read_threads(dir, key)[1]
     assert.equal({ "T1", SID, "sonnet", 2, ANSWER }, { t.id, t.sessionId, t.model, #t.messages, t.messages[2].text })
@@ -293,12 +346,22 @@ describe("chat in real files", function()
     assert.equal({ { 26, "?", " T1 chat: Why does search no longer filter?" } }, marks(code))
   end)
 
-  it("a follow-up typed under ## You and :w resumes the thread's session", function()
+  it(":w in the transcript sends nothing", function()
+    vim.api.nvim_set_current_win(panel.win())
+    assert.falsy(pcall(vim.cmd, "write"))
+    assert.equal(1, calls())
+    vim.api.nvim_set_current_win(panel.input())
+  end)
+
+  it("a follow-up typed in the input and <CR> resumes the thread's session; the input clears", function()
     -- a thread from before purr wrote the diff is told where it is, once
     assert.equal(true, purr.session.threads[1].diff)
     purr.session.threads[1].diff = nil
-    vim.api.nvim_buf_set_lines(0, -2, -1, false, { "And the fix?" })
-    vim.cmd("write")
+    local iw = vim.api.nvim_get_current_win()
+    type_input({ "And the fix?" })
+    vim.api.nvim_feedkeys(vim.keycode("<CR>"), "x", false)
+    assert.equal({ { "" }, iw }, { input(), vim.api.nvim_get_current_win() })
+    assert.equal({ "## You", "And the fix?" }, vim.list_slice(chat(), #vim.split(ANSWER, "\n") + 6, #vim.split(ANSWER, "\n") + 7))
     assert.truthy(idle())
     assert.equal(2, calls())
     assert.equal(SID, after(args(2), "--resume"))
@@ -313,9 +376,14 @@ describe("chat in real files", function()
     vim.api.nvim_win_set_cursor(0, { 28, 0 })
     vim.cmd("stopinsert")
     require("purr.overlay").key_actions.ask_strong()
+    assert.equal(panel.input(), vim.api.nvim_get_current_win())
+    assert.matches("· opus$", vim.wo[panel.input()].winbar)
     vim.cmd("stopinsert")
-    vim.api.nvim_buf_set_lines(0, -2, -1, false, { "One word?" })
-    vim.cmd("write")
+    type_input({ "One word?" })
+    vim.api.nvim_feedkeys("A" .. vim.keycode("<C-s>"), "x", false)
+    vim.cmd("stopinsert")
+    assert.equal({ "" }, input())
+    assert.matches("· sonnet$", vim.wo[panel.input()].winbar)
     assert.truthy(idle())
     assert.equal({ "opus", SID }, { after(args(3), "--model"), after(args(3), "--resume") })
     assert.equal("One word?", stdin(3))
@@ -330,7 +398,7 @@ describe("chat in real files", function()
     vim.wait(2000, function() return ask.runs.T2 and purr.session.threads[2].sessionId ~= nil end, 10)
     assert.truthy(ask.runs.T2, "running")
     assert.falsy(vim.bo[ask.buf()].modifiable)
-    assert.equal("T2 · app/authz.py:8", chat()[1])
+    assert.equal("%#PurrChatTitle#T2 · app/authz.py:8", vim.wo[panel.win()].winbar)
     local st = live()
     assert.equal(#chat() - 1, st[1].row)
     local frame = st[1].virt_lines:match("^(%S+) thinking  <C%-c> stops$")
@@ -340,7 +408,50 @@ describe("chat in real files", function()
     vim.fn.delete(stub_dir .. "/hang")
     local t = store.read_threads(dir, key)[2]
     assert.equal({ "T2", "Slow one?", "cancelled", SID }, { t.id, t.messages[1].text, t.messages[2].note, t.sessionId })
-    assert.equal("_(cancelled)_", chat()[#chat() - 3])
+    assert.equal("_(cancelled)_", chat()[#chat()])
+  end)
+
+  it("a draft in the input survives switching threads", function()
+    type_input({ "half a", "question" })
+    vim.api.nvim_set_current_win(code_win)
+    edit("app/handlers/notebooks.py", 27)
+    vim.cmd("Purr ask")
+    vim.cmd("stopinsert")
+    assert.equal({ "T1", { "" } }, { ask.shown, input() })
+    type_input({ "T1 draft" })
+    vim.api.nvim_set_current_win(code_win)
+    edit("app/authz.py", 8)
+    vim.cmd("Purr ask")
+    vim.cmd("stopinsert")
+    assert.equal({ "T2", { "half a", "question" } }, { ask.shown, input() })
+    assert.equal({ T1 = "T1 draft" }, ask.drafts)
+    type_input({ "" })
+  end)
+
+  it("only a window on the transcript's last line follows the answer", function()
+    vim.fn.writefile({}, stub_dir .. "/slow")
+    local pw = panel.win()
+    -- following: the window is at the end when the question goes out
+    vim.cmd("Purr ask One more?")
+    assert.truthy(idle())
+    assert.equal(vim.api.nvim_buf_line_count(ask.buf()), vim.api.nvim_win_get_cursor(pw)[1])
+    -- scrolled back: the cursor stays where it was while the answer streams
+    vim.cmd("Purr ask And another?")
+    assert.truthy(ask.runs.T2)
+    vim.api.nvim_win_set_cursor(pw, { 3, 0 })
+    assert.truthy(vim.wait(5000, function() return ask.runs.T2 and ask.runs.T2.view ~= "" end, 10), "streaming")
+    assert.equal(3, vim.api.nvim_win_get_cursor(pw)[1])
+    assert.truthy(idle())
+    assert.equal(3, vim.api.nvim_win_get_cursor(pw)[1])
+    -- G picks it up again
+    vim.api.nvim_win_set_cursor(pw, { vim.api.nvim_buf_line_count(ask.buf()), 0 })
+    vim.fn.delete(stub_dir .. "/slow")
+  end)
+
+  it("the code window is never the input window", function()
+    vim.api.nvim_set_current_win(panel.input())
+    local cw = require("purr.overlay").code_win()
+    assert.truthy(cw ~= panel.input() and cw ~= panel.win())
   end)
 
   it(":Purr threads lists the chats; :Purr chat toggles the panel", function()
@@ -351,10 +462,29 @@ describe("chat in real files", function()
       vim.tbl_map(function(i) return i.text end, qf.items))
     vim.cmd("cclose")
     vim.cmd("Purr chat")
-    assert.falsy(panel.win())
+    assert.equal({ nil, nil }, { panel.win(), panel.input() })
     vim.cmd("Purr chat")
     assert.equal("chat", panel.state.view)
     assert.equal("T2", ask.shown)
+    assert.truthy(panel.input())
+  end)
+
+  it("the input closes with the chat view: <Tab>, q, the panel closed by hand", function()
+    vim.api.nvim_set_current_win(panel.input())
+    vim.api.nvim_feedkeys(vim.keycode("<Tab>"), "x", false)
+    assert.equal({ "files", nil, panel.win() }, { panel.state.view, panel.input(), vim.api.nvim_get_current_win() })
+    assert.equal("", vim.wo[panel.win()].winbar, "the chat's title goes with it")
+    vim.cmd("Purr panel chat")
+    vim.api.nvim_set_current_win(panel.input())
+    vim.api.nvim_feedkeys("q", "x", false)
+    assert.equal({ nil, nil }, { panel.win(), panel.input() })
+    vim.cmd("Purr panel chat")
+    local iw = panel.input()
+    vim.api.nvim_win_close(panel.win(), true)
+    vim.wait(100, function() return not vim.api.nvim_win_is_valid(iw) end, 10)
+    assert.equal({ false, nil }, { vim.api.nvim_win_is_valid(iw), panel.input() })
+    vim.cmd("Purr panel chat")
+    assert.truthy(panel.input())
   end)
 
   it("H in the chat lists the chats; <CR> opens one's lines and chat", function()
@@ -364,6 +494,8 @@ describe("chat in real files", function()
     local w = panel.win()
     assert.equal(w, vim.api.nvim_get_current_win())
     assert.equal(ask.hist.buf, vim.api.nvim_win_get_buf(w))
+    assert.equal(nil, panel.input(), "no input under the history")
+    assert.equal("", vim.wo[w].winbar)
     assert.equal("chat", panel.state.view)
     local l = vim.api.nvim_buf_get_lines(ask.hist.buf, 0, -1, false)
     assert.equal({ "Chats", "", "  T1   app/handlers/notebooks.py:26-29  Why does search no longer filter?",
@@ -373,16 +505,17 @@ describe("chat in real files", function()
     vim.api.nvim_feedkeys(vim.keycode("<CR>"), "x", false)
     vim.cmd("stopinsert")
     assert.equal(ask.buf(), vim.api.nvim_win_get_buf(w))
-    assert.equal(w, vim.api.nvim_get_current_win())
-    assert.equal({ "T1", "T1 · app/handlers/notebooks.py:26-29" }, { ask.shown, chat()[1] })
+    assert.equal(panel.input(), vim.api.nvim_get_current_win())
+    assert.equal({ "T1", "%#PurrChatTitle#T1 · app/handlers/notebooks.py:26-29" }, { ask.shown, vim.wo[w].winbar })
     local cw = require("purr.overlay").code_win()
     assert.equal(dir .. "/app/handlers/notebooks.py", vim.fn.resolve(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(cw))))
     assert.equal(26, vim.api.nvim_win_get_cursor(cw)[1])
-    -- H twice: the history and back
+    -- H twice (from the input): the history and back
     vim.api.nvim_feedkeys("H", "x", false)
     assert.truthy(ask.history_shown())
     vim.api.nvim_feedkeys("H", "x", false)
     assert.equal(ask.buf(), vim.api.nvim_win_get_buf(w))
+    assert.truthy(panel.input())
   end)
 
   it("<CR> on a file:line in the chat opens it in the code window", function()
@@ -401,6 +534,7 @@ describe("chat in real files", function()
     assert.equal(28, vim.api.nvim_win_get_cursor(cw)[1])
     -- a file outside the diff, then a line with no reference
     local n = vim.api.nvim_buf_line_count(b)
+    vim.bo[b].modifiable = true
     vim.api.nvim_buf_set_lines(b, n, n, false, { "see README.md:2", "plain words", "" })
     vim.api.nvim_set_current_win(w)
     vim.api.nvim_win_set_cursor(w, { n + 1, 5 })
@@ -415,7 +549,7 @@ describe("chat in real files", function()
     -- window stays scrolled past lines removed under it and the next chat is drawn
     vim.api.nvim_win_call(w, function() vim.cmd("normal! gg") end)
     vim.api.nvim_buf_set_lines(b, n, -1, false, {})
-    vim.bo[b].modified = false
+    vim.bo[b].modifiable, vim.bo[b].modified = false, false
   end)
 
   it("history_lines: one row per asked chat, the shown one marked", function()
@@ -474,7 +608,7 @@ describe("chat with a guide", function()
 
   it(":Purr close stops the chat", function()
     vim.cmd("Purr close")
-    assert.equal({ nil, nil }, { ask.shown, next(ask.runs) })
+    assert.equal({ nil, nil, nil }, { ask.shown, next(ask.runs), ask.inbuf })
     purr.notify = notify
   end)
 end)
