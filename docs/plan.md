@@ -50,15 +50,15 @@ in [architecture.md](architecture.md)).
 
 | | Task | Size | Depends on | Mostly touches |
 |---|---|---|---|---|
-| [ ] | [T1 `:Purr guide`: write the guide from Neovim](#t1-purr-guide-write-the-guide-from-neovim) | L | | new `lua/purr/guidegen.lua`, `init.lua`, `skills/purr-guide` |
-| [ ] | [T2 `:Purr prs`: pick a PR](#t2-purr-prs-pick-a-pr) | S | (T1 for the guide offer) | `target.lua`, `init.lua` |
-| [ ] | [T3 Keys: one prefix, which-key, `g?`](#t3-keys-one-prefix-which-key-g) | M | | `init.lua`, `overlay.lua` |
-| [ ] | [T4 Chat: read-only transcript and an input box](#t4-chat-read-only-transcript-and-an-input-box) | L | | `ask.lua`, `panel.lua` |
-| [ ] | [T5 Chat: message styling](#t5-chat-message-styling) | S | T4 | `ask.lua` |
-| [ ] | [T6 Diff tints that show in any theme](#t6-diff-tints-that-show-in-any-theme) | S | | `overlay.lua` |
-| [ ] | [T7 Boxes: a severity bar and a tinted background](#t7-boxes-a-severity-bar-and-a-tinted-background) | M | | `comments.lua` |
-| [ ] | [T8 Panel: a header and a sidebar background](#t8-panel-a-header-and-a-sidebar-background) | S | | `tree.lua`, `panel.lua` |
-| [ ] | [T9 Small things: one-step reviews picker, `purr open`](#t9-small-things-one-step-reviews-picker-purr-open) | S | | `init.lua`, `cli.lua` |
+| [x] | [T1 `:Purr guide`: write the guide from Neovim](#t1-purr-guide-write-the-guide-from-neovim) | L | | new `lua/purr/guidegen.lua`, `init.lua`, `skills/purr-guide` |
+| [x] | [T2 `:Purr prs`: pick a PR](#t2-purr-prs-pick-a-pr) | S | (T1 for the guide offer) | `target.lua`, `init.lua` |
+| [x] | [T3 Keys: one prefix, which-key, `g?`](#t3-keys-one-prefix-which-key-g) | M | | `init.lua`, `overlay.lua` |
+| [x] | [T4 Chat: read-only transcript and an input box](#t4-chat-read-only-transcript-and-an-input-box) | L | | `ask.lua`, `panel.lua` |
+| [x] | [T5 Chat: message styling](#t5-chat-message-styling) | S | T4 | `ask.lua` |
+| [x] | [T6 Diff tints that show in any theme](#t6-diff-tints-that-show-in-any-theme) | S | | `overlay.lua` |
+| [x] | [T7 Boxes: a severity bar and a tinted background](#t7-boxes-a-severity-bar-and-a-tinted-background) | M | | `comments.lua` |
+| [x] | [T8 Panel: a header and a sidebar background](#t8-panel-a-header-and-a-sidebar-background) | S | | `tree.lua`, `panel.lua` |
+| [x] | [T9 Small things: one-step reviews picker, `purr open`](#t9-small-things-one-step-reviews-picker-purr-open) | S | | `init.lua`, `cli.lua` |
 | [ ] | [T10 Docs: screenshots and the GIF](#t10-docs-screenshots-and-the-gif) | S | all | `docs/`, `README.md` |
 
 **Order.** T1 removes the most friction; do it first. T3, T6, T7, T8 and T9
