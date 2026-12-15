@@ -24,9 +24,9 @@ describe("guidegen (pure)", function()
   end)
 
   it("names the guide's target, counts sections and required findings, adds usage", function()
-    assert.equal({ kind = "pr", number = 7 }, gen.target_json({ kind = "pr", number = 7, branch = "x" }))
-    assert.equal({ kind = "branch", branch = "x" }, gen.target_json({ kind = "branch", branch = "x" }))
-    assert.equal({ kind = "changes" }, gen.target_json({ kind = "changes", branch = "x" }))
+    assert.equal({ kind = "pr", number = 7 }, require("purr.guide").target_of({ kind = "pr", number = 7, branch = "x" }))
+    assert.equal({ kind = "branch", branch = "x" }, require("purr.guide").target_of({ kind = "branch", branch = "x" }))
+    assert.equal({ kind = "changes" }, require("purr.guide").target_of({ kind = "changes", branch = "x" }))
     assert.equal("2 sections, 1 required finding", gen.counts({ sections = { {}, {} },
       findings = { { severity = "required" }, { severity = "nit" } } }))
     assert.equal("0 sections, 0 required findings", gen.counts({}))
@@ -51,7 +51,7 @@ describe("guidegen (pure)", function()
     for _, s in ipairs({ "Under review: Pull request #7: Members\n", "\nAuthor: dev\n",
       "\nBase: origin/main (aaaaaaaaaaaa) → head: feature/m (bbbbbbbbbbbb)\n",
       "\n<description>\nAdds members.\n</description>\n", "(whole diff: /x/diff.patch)",
-      '"target": {"kind": "pr", "number": 7}, "head": "bbbbbbbbbbbbbbbb", "by": "claude opus / :Purr guide"',
+      'Set "by" to "claude opus / :Purr guide".',
       "<instructions>\nGUIDE\n</instructions>" }) do
       assert.truthy(p:find(s, 1, true), s)
     end

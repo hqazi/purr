@@ -42,7 +42,23 @@ describe("skills", function()
     local text = read("skills/purr-guide/guide.md")
     local json = text:match("```json\n(.-)\n```")
     local g = vim.json.decode(json)
-    assert.equal({ errors = {}, warnings = {} }, guide.validate(g))
+    -- it is in the shorthand purr guide expands: hunk ids, no version, target or head
+    local files, seen = {}, {}
+    for _, sc in ipairs(g.sections) do
+      for _, h in ipairs(sc.hunks) do
+        local path = h:gsub("#%d+$", "")
+        if not seen[path] then
+          seen[path] = true
+          table.insert(files, { path = path, old_path = path, status = "modified", hunks = {
+            { base = { start = 1, count = 3 }, head = { start = 1, count = 4 } },
+            { base = { start = 20, count = 3 }, head = { start = 21, count = 4 } },
+            { base = { start = 40, count = 3 }, head = { start = 42, count = 4 } } } })
+        end
+      end
+    end
+    local x, xerrs = guide.expand(g, { kind = "branch", branch = "feature/members" }, files)
+    assert.equal({}, xerrs)
+    assert.equal({ errors = {}, warnings = {} }, guide.validate(x))
     assert.equal({ 2, 1, 3, 4 }, vim.tbl_map(function(s) return s.n end, g.sections))
     assert.truthy(text:find("routes → handlers → logic → data", 1, true))
     -- :Purr guide sends guide.md to an agent without a shell: no commands in it
@@ -52,13 +68,14 @@ describe("skills", function()
     local text = read("skills/purr-guide/SKILL.md")
     assert.truthy(text:find("(guide.md)", 1, true))
     assert.falsy(text:find("```json", 1, true), "the JSON shape lives in guide.md only")
-    for _, c in ipairs({ "purr dir", "purr validate", "git diff", "gh pr diff", "gh pr view", "git log" }) do
+    for _, c in ipairs({ "purr context", "purr guide <target>", "--merge", "gh pr view", "git show" }) do
       assert.truthy(text:find(c, 1, true), c)
     end
   end)
-  it("purr-address: comments, resolve", function()
+  it("purr-address: comments, resolve, reply", function()
     local text = read("skills/purr-address/SKILL.md")
-    assert.truthy(text:find("purr comments", 1, true) and text:find('purr resolve <id> "', 1, true))
+    assert.truthy(text:find("purr comments", 1, true) and text:find('purr resolve <id> "', 1, true)
+      and text:find('purr reply <id> "', 1, true))
   end)
 end)
 

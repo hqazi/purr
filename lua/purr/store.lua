@@ -49,13 +49,32 @@ function M.read_json(path)
   return v
 end
 
-function M.write_json(path, v)
+--- What this Neovim last wrote to each file, by path, so the session's watcher (init.lua) can tell its own
+--- writes from an agent's.
+M.written = {}
+
+--- Write `text` to `path` through a temporary file, so a reader never sees half of it. Returns true or nil, err.
+function M.write_text(path, text)
   vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
   local tmp = path .. ".tmp"
-  if vim.fn.writefile({ vim.json.encode(v) }, tmp) ~= 0 or not os.rename(tmp, path) then
+  if vim.fn.writefile(vim.split(text, "\n", { plain = true }), tmp) ~= 0 or not os.rename(tmp, path) then
     return nil, "cannot write " .. path
   end
+  M.written[path] = text .. "\n"
   return true
+end
+
+function M.write_json(path, v)
+  return M.write_text(path, vim.json.encode(v))
+end
+
+--- The text of `path`, or nil when it can't be read.
+function M.read_text(path)
+  local fh = io.open(path, "r")
+  if not fh then return nil end
+  local text = fh:read("*a")
+  fh:close()
+  return text
 end
 
 function M.read_target(top, key) return M.read_json(M.dir(top, key) .. "/target.json") end

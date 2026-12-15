@@ -43,11 +43,12 @@ split across sections. Aim for 4–10 sections; small changes need fewer.
   breaks if it is wrong. Shown above the section's first hunk.
 - **check**: the one question to answer while reading it ("Can a non-member
   still reach this through the old ACL?"). Specific, not "is this correct?".
-- **hunks**: `{ file, start, end, side }` line ranges; each selects every diff
-  hunk it overlaps. `side` defaults to `head`; deleted code (a deleted file,
-  a removed function worth reading) uses `side: "base"` with base line
-  numbers. A range may be wider than a git hunk (a whole function) but must
-  stay inside the file and touch at least one diff hunk.
+- **hunks**: the diff hunks it covers, by the ids purr lists with the files
+  changed: `"app/policy.py#2"` is the second hunk of that file, and
+  `"app/policy.py"` all of them. A line range `{ file, start, end, side }`
+  works too and selects every diff hunk it overlaps (`side` defaults to
+  `head`; deleted code uses `side: "base"` with base line numbers). Use ids
+  unless you need a range that splits a file's hunks differently.
 - **tags**: optional short labels ("entry point", "schema").
 
 Every changed hunk should belong to some section; purr lists the rest under
@@ -113,8 +114,6 @@ Plain JSON (no comments, no trailing commas). Example for a branch:
 
 ```json
 {
-  "version": 2,
-  "target": { "kind": "branch", "branch": "feature/members" },
   "by": "claude / skill purr-guide",
   "summary": "Reads are authorised by membership instead of the old share list. A members table, a can_read policy and handlers that call it.",
   "diagram": "GET /items/{id} -> handler -> can_read -> members table",
@@ -132,23 +131,23 @@ Plain JSON (no comments, no trailing commas). Example for a branch:
       "id": "s2", "n": 2, "title": "Policy: can_read", "tier": "read",
       "why": ["Decides every read", "Team admins bypass membership"],
       "check": "Can anyone outside the team read an item?",
-      "hunks": [{ "file": "app/policy.py", "start": 1, "end": 20 }]
+      "hunks": ["app/policy.py"]
     },
     {
       "id": "s1", "n": 1, "title": "Routes: handlers call can_read", "tier": "read",
       "tags": ["entry point"],
       "why": ["Every read handler now asks the policy"],
       "check": "Does every read path go through can_read?",
-      "hunks": [{ "file": "app/handlers.py", "start": 10, "end": 30 }]
+      "hunks": ["app/handlers.py#1", "app/handlers.py#3"]
     },
     {
       "id": "s3", "n": 3, "title": "Data: members table", "tier": "read",
       "check": "Are existing shares backfilled?",
-      "hunks": [{ "file": "migrations/0002_members.sql", "start": 1, "end": 15 }]
+      "hunks": ["migrations/0002_members.sql#1"]
     },
     {
       "id": "s4", "n": 4, "title": "Old share list removed", "tier": "trust",
-      "hunks": [{ "file": "app/shares.py", "start": 1, "end": 25, "side": "base" }]
+      "hunks": ["app/shares.py"]
     }
   ],
   "files": [
@@ -164,10 +163,9 @@ Plain JSON (no comments, no trailing commas). Example for a branch:
 }
 ```
 
-`target` is `{ "kind": "changes" }`, `{ "kind": "branch", "branch": "x" }` or
-`{ "kind": "pr", "number": 123 }`, matching the target you were given.
-Optional: `head` (the head commit you read, for a branch or PR; purr warns when
-it moves). Required: `version` (2), `target`, `summary`; per section `id`,
-`title`, `tier`, `hunks`; per file `path`, `tier`; per finding `id`,
+purr fills in `version`, `target` and `head` (the head commit) and gives
+sections and findings without an `id` one (`s1`, `s2`… and `F1`, `F2`…); set
+ids yourself when flows or findings refer to a section. Required: `summary`;
+per section `title`, `tier`, `hunks`; per file `path`, `tier`; per finding
 `severity`, `title`, `body`, `file`, `line`. purr's validator reports
 anything else wrong as `path.to.field: message`.

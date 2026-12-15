@@ -52,6 +52,9 @@ function M.markdown(t, comments)
     for _, l in ipairs(vim.split(c.body or "", "\n", { plain = true })) do
       table.insert(out, l == "" and "" or ("   " .. l))
     end
+    for k, l in ipairs(c.reply and vim.split(c.reply, "\n", { plain = true }) or {}) do
+      table.insert(out, (k == 1 and "   ↳ your reply: " or "     ") .. l)
+    end
   end
   return out
 end
@@ -72,6 +75,19 @@ function M.resolve(review, id, note)
     if c.id == id then
       c.status = "resolved"
       if note and note ~= "" then c.reply = note end
+      return c
+    end
+  end
+  return nil, "no comment " .. id
+end
+
+--- Answer comment `id` with `note` in `review` (in place), leaving it open: for a question, or a comment the
+--- reviewer should decide on. Returns the comment or nil, err.
+function M.reply(review, id, note)
+  if not note or vim.trim(note) == "" then return nil, "the reply is empty" end
+  for _, c in ipairs(review.comments) do
+    if c.id == id then
+      c.reply = note
       return c
     end
   end

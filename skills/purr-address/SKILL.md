@@ -1,6 +1,6 @@
 ---
 name: purr-address
-description: Address the review comments the user left with the purr Neovim review tool. Use when the user asks to "address my review", "fix the purr comments" or "go through my review comments". Reads the open comments with `purr comments`, fixes each one in the code, and marks it done with `purr resolve <id> "<note>"`.
+description: Address the review comments the user left with the purr Neovim review tool. Use when the user asks to "address my review", "fix the purr comments" or "go through my review comments". Reads the open comments with `purr comments`, fixes each one in the code, and marks it done with `purr resolve <id> "<note>"` (or answers it with `purr reply`).
 ---
 
 # Address a purr review
@@ -31,16 +31,18 @@ Run from inside the checkout.
    and act on its type:
    - `issue`, `suggestion`: change the code. Keep the change to what the
      comment asks.
-   - `question`: answer it; change code only if the answer shows a problem.
+   - `question`: answer it with `purr reply <id> "<answer>"`; change code
+     only if the answer shows a problem.
    - `note`, `praise`: nothing to change unless the note asks for something.
    If you disagree with a comment or it needs the user's decision, do not
-   resolve it: say why in your reply to the user.
+   resolve it: `purr reply <id> "<why>"` leaves it open with your answer
+   under it in Neovim.
 3. **Resolve each one you handled**: `purr resolve <id> "<what you did>"`, one
    sentence ("Added the audit call before the early return"). The note shows
    under the comment in Neovim. Use `--target <t>` with the same target as in
    step 1 if you passed one.
 4. **Run the tests** the project has for what you changed.
-5. **Report**: which comments you resolved, which you left open and why. The
-   user sees the result with `:Purr` (or `:Purr refresh` in an open session).
+5. **Report**: which comments you resolved, which you left open and why. An
+   open review in Neovim shows your notes and replies as they land.
 
 Needs `Bash(purr *)` and the usual read and edit tools.

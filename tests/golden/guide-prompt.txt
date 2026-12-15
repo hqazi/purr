@@ -3,15 +3,16 @@ Write a reading guide for purr for this change.
 Under review: Branch feature/notebook-members against main
 Base: main (37d25747aacc) → head: the working tree of feature/notebook-members
 
-Files changed (whole diff: .purr/branch-feature-notebook-members/diff.patch):
-- app/authz.py (added, +11 -0)
-- app/generated/api_types.py (modified, +0 -2)
-- app/handlers/notebooks.py (modified, +7 -6)
-- app/legacy_acl.py (deleted, +0 -8)
-- app/repo/notebooks.py (modified, +15 -0)
-- docs/api.md → docs/notebooks.md (renamed, +4 -4)
-- migrations/0007_notebook_members.sql (added, +13 -0)
-- tests/test_notebooks_authz.py (added, +33 -0)
+Files changed (whole diff: .purr/branch-feature-notebook-members/diff.patch) and their diff hunks. A section can name hunk n of a
+file as "path#n", or "path" for all of its hunks. Ranges are head lines unless marked base:
+A app/authz.py +11  #1 1-11
+M app/generated/api_types.py -2  #1 9-14, #2 17-22
+M app/handlers/notebooks.py +7 -6  #1 1-29
+D app/legacy_acl.py -8  #1 base 1-8
+M app/repo/notebooks.py +15  #1 20-37
+R docs/notebooks.md ← docs/api.md +4 -4  #1 2-18
+A migrations/0007_notebook_members.sql +13  #1 1-13
+A tests/test_notebooks_authz.py +33  #1 1-33
 
 How to work:
 - Read the whole diff (.purr/branch-feature-notebook-members/diff.patch) first; grep it when it is big.
@@ -21,8 +22,8 @@ How to work:
   base line numbers come from its hunk headers.
 
 Answer with the guide JSON and nothing else, in one ```json block. purr validates it and shows you
-the errors, if any. Use exactly:
-  "version": 2, "target": {"kind": "branch", "branch": "feature/notebook-members"}, "by": "claude opus / :Purr guide"
+the errors, if any. Leave out version, target and head: purr fills them in. Ids are optional too
+(s1, s2… and F1, F2… by default). Set "by" to "claude opus / :Purr guide".
 
 <instructions>
 [skills/purr-guide/guide.md]
