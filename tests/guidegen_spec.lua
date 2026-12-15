@@ -248,7 +248,7 @@ describe(":Purr guide", function()
     assert.matches("guide · Read app/authz%.py", panel.statusline())
     confirmed, confirm_answer = {}, 2
     vim.cmd("Purr guide")
-    assert.matches("Stop it%?", confirmed[1])
+    assert.matches("being written with %w+ %(Read app/authz%.py, under a minute%)%. Stop it%?", confirmed[1])
     assert.truthy(gen.run, "still running")
     confirm_answer = 1
     vim.cmd("Purr guide")

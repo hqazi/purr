@@ -266,8 +266,12 @@ reads. The answer is validated like any guide; with errors purr asks once
 for a fix (`--resume`), and an answer that still fails is kept in
 `.purr/<key>/guide.rejected.json`. A valid guide is written to `guide.json`
 and the panel and boxes redraw where you are. An existing guide is replaced
-only after a confirm. :Purr guide while one runs offers to stop it; :Purr
-close stops it. The instructions are `skills/purr-guide/guide.md`, shared
+only after a confirm. :Purr guide while one runs shows its model, what it
+is doing and for how long, and offers to stop it; :Purr close stops it.
+`require("purr.guidegen").status()` returns the progress text (nil when no
+guide runs) for your own statusline, e.g. in the overview tab, which has no
+panel. A PR opened without a guide offers one item per model (opus, sonnet,
+haiku), `guide_model` first. The instructions are `skills/purr-guide/guide.md`, shared
 with the `purr-guide` skill.
 
 ==============================================================================

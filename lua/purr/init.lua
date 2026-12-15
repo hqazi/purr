@@ -176,8 +176,15 @@ function M.offer_guide(s)
   vim.schedule(function()
     if M.session ~= s then return end
     if mode == "auto" then return gen.start() end
-    vim.ui.select({ "Write a guide", "Not now" }, { prompt = "purr: no guide for this PR" }, function(choice)
-      if choice == "Write a guide" and M.session == s then gen.start() end
+    -- one item per model, the configured one first
+    local items, models = {}, { M.config.guide_model }
+    for _, m in ipairs(gen.MODELS) do
+      if m ~= M.config.guide_model then table.insert(models, m) end
+    end
+    for _, m in ipairs(models) do table.insert(items, "Write a guide with " .. m) end
+    table.insert(items, "Not now")
+    vim.ui.select(items, { prompt = "purr: no guide for this PR" }, function(choice, i)
+      if choice and models[i] and M.session == s then gen.start(models[i]) end
     end)
   end)
 end

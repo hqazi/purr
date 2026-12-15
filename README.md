@@ -267,8 +267,12 @@ purr open [target]                open Neovim with that review (`--print` shows 
   shows what it reads. purr validates the answer, asks once for a fix if it
   has errors, then writes `guide.json` and redraws the panel and the boxes
   without moving your cursor. An answer that still fails is kept in
-  `guide.rejected.json`. `:Purr guide` again while one runs offers to stop
-  it; `:Purr close` stops it.
+  `guide.rejected.json`. `:Purr guide` again while one runs shows its model,
+  what it is doing and for how long, and offers to stop it; `:Purr close`
+  stops it. For progress in your own statusline (the overview tab has no
+  panel), `require("purr.guidegen").status()` returns the same text, or nil
+  when no guide is being written. A PR opened without a guide offers one
+  item per model, `guide_model` first.
 - **Comments** are written by purr. An agent reads `comments.md` (or
   `purr comments --json`), fixes the code and runs
   `purr resolve <id> "<what it did>"`. The note shows under the comment in

@@ -284,7 +284,11 @@ function M.start(model)
   local s, cfg = purr().session, purr().config
   if not s then return notify("no review open: :Purr [target]", vim.log.levels.WARN) end
   if M.run then
-    if vim.fn.confirm("A guide is being written. Stop it?", "&Stop\n&Keep going", 2) == 1 then
+    local r = M.run
+    local mins = math.floor((vim.uv.now() - (r.started or vim.uv.now())) / 60000)
+    local msg = ("A guide is being written with %s (%s, %s). Stop it?"):format(r.model, r.status or "starting",
+      mins < 1 and "under a minute" or (mins .. " min"))
+    if vim.fn.confirm(msg, "&Stop\n&Keep going", 2) == 1 then
       M.stop()
       notify("guide stopped")
     end
@@ -306,7 +310,7 @@ function M.start(model)
   local input = M.prompt({ target = s.target, files = s.files, diff_path = ask().diff_path(s),
     instructions = instructions, model = model })
   M.last_input = input
-  local r = { session = s, model = model }
+  local r = { session = s, model = model, started = vim.uv.now() }
   if M.attempt(r, input) then notify(("writing the guide with %s in the background"):format(model)) end
   return r
 end
