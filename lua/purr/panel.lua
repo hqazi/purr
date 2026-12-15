@@ -31,13 +31,16 @@ function M.is_panel(w)
   return M.state ~= nil and w == M.win()
 end
 
---- The statusline: the three views, the shown one highlighted.
+--- The statusline: the three views, the shown one highlighted, then the
+--- progress of a guide being written (:Purr guide), if any.
 function M.statusline()
   local p = M.state
   local out = {}
   for _, v in ipairs(M.views) do
     table.insert(out, ("%%#%s# %s %%*"):format(p and p.view == v and "PurrPanelTabActive" or "PurrPanelTab", v))
   end
+  local guide = require("purr.guidegen").status()
+  if guide then table.insert(out, ("%%#PurrPanelDim# %s%%*"):format((guide:gsub("%%", "%%%%")))) end
   return table.concat(out, " ")
 end
 

@@ -36,13 +36,20 @@ describe("skills", function()
       end
     end)
   end
-  it("purr-guide: the example guide.json is valid, sections ordered by risk, numbered by flow", function()
-    local text = read("skills/purr-guide/SKILL.md")
+  it("purr-guide: guide.md's example guide.json is valid, sections ordered by risk, numbered by flow", function()
+    local text = read("skills/purr-guide/guide.md")
     local json = text:match("```json\n(.-)\n```")
     local g = vim.json.decode(json)
     assert.equal({ errors = {}, warnings = {} }, guide.validate(g))
     assert.equal({ 2, 1, 3, 4 }, vim.tbl_map(function(s) return s.n end, g.sections))
     assert.truthy(text:find("routes → handlers → logic → data", 1, true))
+    -- :Purr guide sends guide.md to an agent without a shell: no commands in it
+    assert.falsy(text:find("`purr %l") or text:find("`git ") or text:find("`gh "))
+  end)
+  it("purr-guide: SKILL.md runs the commands and points to guide.md", function()
+    local text = read("skills/purr-guide/SKILL.md")
+    assert.truthy(text:find("(guide.md)", 1, true))
+    assert.falsy(text:find("```json", 1, true), "the JSON shape lives in guide.md only")
     for _, c in ipairs({ "purr dir", "purr validate", "git diff", "gh pr diff", "gh pr view", "git log" }) do
       assert.truthy(text:find(c, 1, true), c)
     end
