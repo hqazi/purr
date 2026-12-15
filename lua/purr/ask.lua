@@ -332,30 +332,30 @@ end
 
 --- What to draw over the transcript `lines` of thread `t` (as M.render
 --- writes them): { row (0-based), kind, model?, usage? } for each "## You"
---- and "## Claude" header (kind you / claude, with the answer's usage), tool
---- line (tool) and note (note), plus the input line under the last "## You"
---- (kind input, `empty` when nothing is typed there).
+--- and "## Claude" header (kind you / claude, with the answer's usage), each
+--- line of a question (you_text: tinted like its header), tool line or
+--- folded tool summary (tool) and note (note).
 function M.decorations(lines, t)
-  local out, answers, n, last = {}, {}, 0, nil
+  local out, answers, n, in_you = {}, {}, 0, false
   for _, m in ipairs(t.messages) do
     if m.role ~= "user" then table.insert(answers, m) end
   end
   for i, l in ipairs(lines) do
     if l == M.YOU then
-      last = { row = i - 1, kind = "you" }
-      table.insert(out, last)
+      in_you = true
+      table.insert(out, { row = i - 1, kind = "you" })
     elseif l:sub(1, #M.CLAUDE) == M.CLAUDE then
+      in_you = false
       n = n + 1
-      last = { row = i - 1, kind = "claude", model = l:match(" · (.+)$"), usage = answers[n] and answers[n].usage }
-      table.insert(out, last)
+      table.insert(out, { row = i - 1, kind = "claude", model = l:match(" · (.+)$"),
+        usage = answers[n] and answers[n].usage })
+    elseif in_you then
+      table.insert(out, { row = i - 1, kind = "you_text" })
     elseif l:match("^_› .+_$") then
       table.insert(out, { row = i - 1, kind = "tool" })
     elseif l:match("^_%(.+%)_$") then
       table.insert(out, { row = i - 1, kind = "note" })
     end
-  end
-  if last and last.kind == "you" then
-    table.insert(out, { row = last.row + 1, kind = "input", empty = M.input(lines) == "" })
   end
   return out
 end
@@ -368,10 +368,27 @@ function M.tool_text(ev, root)
   return vim.trim(ev.name .. " " .. arg)
 end
 
---- The transcript of `t` as buffer lines, ending with an empty input under
---- "## You" (or, when `running` names a model, a "## Claude" header and the
---- `partial` answer so far). Usage isn't in the text: the chat draws it on
---- the answer's header (M.decorations).
+--- One line for the tools an answer used, in the order first used:
+--- "read 3 files, grep 1". `names` are the tool names, one per call.
+function M.tools_summary(names)
+  local order, count = {}, {}
+  for _, n in ipairs(names or {}) do
+    if not count[n] then table.insert(order, n) end
+    count[n] = (count[n] or 0) + 1
+  end
+  return table.concat(vim.tbl_map(function(n)
+    local c = count[n]
+    if n == "Read" then return ("read %d file%s"):format(c, c == 1 and "" or "s") end
+    return n:lower() .. " " .. c
+  end, order), ", ")
+end
+
+--- The transcript of `t` as buffer lines; when `running` names a model, it
+--- ends with a "## Claude" header and the `partial` answer so far (its tool
+--- lines one by one; a finished answer's fold into one summary line). Turns
+--- follow each other without blank lines: the chat draws the gaps. Usage
+--- isn't in the text: the chat draws it on the answer's header
+--- (M.decorations). The question is typed in the input window, not here.
 function M.render(t, running, partial)
   local lines = {}
   local function add_text(s) vim.list_extend(lines, vim.split(s, "\n", { plain = true })) end
@@ -381,29 +398,25 @@ function M.render(t, running, partial)
       add_text(m.text)
     else
       table.insert(lines, M.CLAUDE .. (m.model and (" · " .. m.model) or ""))
+      if m.tools and #m.tools > 0 then table.insert(lines, ("_› %s_"):format(M.tools_summary(m.tools))) end
       if m.text ~= "" then add_text(m.text) end
       if m.note then
-        table.insert(lines, "")
+        if m.text ~= "" then table.insert(lines, "") end
         table.insert(lines, ("_(%s)_"):format(m.note))
       end
     end
-    table.insert(lines, "")
   end
   if running then
     table.insert(lines, M.CLAUDE .. " · " .. running)
     add_text(partial or "")
-  else
-    vim.list_extend(lines, { M.YOU, "" })
   end
   return lines
 end
 
---- The question typed under the last "## You" of the buffer `lines`.
-function M.input(lines)
-  for i = #lines, 1, -1 do
-    if lines[i] == M.YOU then return vim.trim(table.concat(lines, "\n", i + 1)) end
-  end
-  return ""
+--- The input window's winbar for thread `t`: what a question there is
+--- about and the model it goes to ("Ask about app/authz.py:8-12 · sonnet").
+function M.input_title(t, model)
+  return ("Ask about %s · %s"):format(M.where(t.anchor), model)
 end
 
 --- Threads of `list` (with messages) on `file`/`side` that cover `line`.
@@ -424,7 +437,7 @@ end
 -- Session state -------------------------------------------------------------------
 
 M.runs = {}    -- thread id -> { proc, model, answer, cancelled }
-M.drafts = {}  -- thread id -> a half-typed question
+M.drafts = {}  -- thread id -> a half-typed question, kept while another thread is in the input
 M.shown = nil  -- the thread shown in the chat buffer
 
 local function session() return purr().session end
@@ -494,6 +507,20 @@ local hl_ns = vim.api.nvim_create_namespace("purr.chat")
 --- Hide the chat (the panel).
 local function hide() require("purr.panel").hide() end
 
+--- Keys of both chat windows, the transcript and the input: stop the
+--- answer, hide the panel, the next view, the history.
+local function common_keys(b)
+  local k = purr().config.keys
+  local o = { buffer = b, nowait = true }
+  vim.keymap.set({ "n", "i" }, k.cancel, function()
+    if not (M.shown and M.cancel(M.shown)) then notify("nothing running") end
+  end, vim.tbl_extend("force", o, { desc = "purr: stop the answer" }))
+  vim.keymap.set("n", "q", hide, vim.tbl_extend("force", o, { desc = "purr: hide the chat" }))
+  vim.keymap.set("n", "<Tab>", function() require("purr.panel").cycle() end,
+    vim.tbl_extend("force", o, { desc = "purr: next panel view" }))
+  vim.keymap.set("n", k.history, function() M.history() end, vim.tbl_extend("force", o, { desc = "purr: the chat history" }))
+end
+
 M.own = nil -- a chat buffer when there is no panel
 
 --- The chat buffer: the panel's `chat` view buffer, set up once for chats.
@@ -507,36 +534,90 @@ function M.buf()
   if vim.b[b].purr_chat then return b end
   vim.b[b].purr_chat = true
   vim.api.nvim_buf_clear_namespace(b, -1, 0, -1) -- the panel's empty-state highlights
-  vim.bo[b].buftype, vim.bo[b].bufhidden, vim.bo[b].swapfile = "acwrite", "hide", false
+  -- the transcript is read-only: nothing to write, the question goes in the input window
+  vim.bo[b].buftype, vim.bo[b].bufhidden, vim.bo[b].swapfile, vim.bo[b].modifiable = "nofile", "hide", false, false
   if vim.api.nvim_buf_get_name(b) == "" then
     pcall(vim.api.nvim_buf_set_name, b, ("purr: %s chat"):format(session().target.key))
   end
   vim.bo[b].filetype = "markdown"
   -- treesitter (bundled since 0.10) conceals `code` and highlights code sketches in their language
   pcall(vim.treesitter.start, b, "markdown")
-  vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = b, callback = function()
-    vim.bo[b].modified = false
-    local t = M.shown and by_id(M.shown)
-    if not t then return notify("no chat here: ask about a line first") end
-    M.send(t, M.input(vim.api.nvim_buf_get_lines(b, 0, -1, false)))
-  end })
-  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, { buffer = b, callback = function()
-    local t = M.shown and by_id(M.shown)
-    if t and not M.runs[t.id] then M.redraw_live(t) end
-  end })
-  local k = purr().config.keys
-  local o = { buffer = b, nowait = true }
-  vim.keymap.set({ "n", "i" }, k.cancel, function()
-    if not (M.shown and M.cancel(M.shown)) then notify("nothing running") end
-  end, vim.tbl_extend("force", o, { desc = "purr: stop the answer" }))
-  vim.keymap.set({ "n", "i" }, "<C-s>", function() vim.cmd("stopinsert | write") end,
-    vim.tbl_extend("force", o, { desc = "purr: send" }))
-  vim.keymap.set("n", "q", hide, vim.tbl_extend("force", o, { desc = "purr: hide the chat" }))
-  vim.keymap.set("n", "<Tab>", function() require("purr.panel").cycle() end,
-    vim.tbl_extend("force", o, { desc = "purr: next panel view" }))
-  vim.keymap.set("n", k.history, M.history, vim.tbl_extend("force", o, { desc = "purr: the chat history" }))
-  vim.keymap.set("n", "<CR>", M.follow_ref, vim.tbl_extend("force", o, { desc = "purr: open the file:line under the cursor" }))
+  common_keys(b)
+  vim.keymap.set("n", "<CR>", M.follow_ref, { buffer = b, nowait = true, desc = "purr: open the file:line under the cursor" })
   return b
+end
+
+-- The input: a scratch buffer in a window under the panel (panel.input_win) -------
+
+M.inbuf = nil
+local input_ns = vim.api.nvim_create_namespace("purr.chat.input") -- the placeholder
+
+--- The question typed in the input.
+function M.input_text()
+  local b = M.inbuf
+  if not (b and vim.api.nvim_buf_is_valid(b)) then return "" end
+  return vim.trim(table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n"))
+end
+
+--- The placeholder on an empty input: what to type and how to send it.
+local function draw_placeholder()
+  local b = M.inbuf
+  if not (b and vim.api.nvim_buf_is_valid(b)) then return end
+  vim.api.nvim_buf_clear_namespace(b, input_ns, 0, -1)
+  local t = M.shown and by_id(M.shown)
+  local lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
+  if not t or #lines > 1 or lines[1] ~= "" then return end
+  vim.api.nvim_buf_set_extmark(b, input_ns, 0, 0, { virt_text_pos = "overlay", virt_text = {
+    { #t.messages == 0 and "Ask about these lines" or "Ask a follow-up", "PurrChatDim" },
+    { " · ", "PurrChatDim" }, { "<CR>", "PurrChatKey" }, { " sends", "PurrChatDim" } } })
+end
+
+--- Put `text` in the input (a draft, or nothing once sent).
+local function set_input(text)
+  local b = M.input_buf()
+  vim.api.nvim_buf_set_lines(b, 0, -1, false, vim.split(text or "", "\n", { plain = true }))
+  vim.bo[b].modified = false
+  draw_placeholder()
+  require("purr.panel").fit_input()
+end
+
+--- Send what the input holds as the shown thread's next question, then clear it.
+function M.send_input(strong)
+  local t = M.shown and by_id(M.shown)
+  if not t then return notify("no chat here: ask about a line first") end
+  if M.send(t, M.input_text(), strong) then set_input("") end
+end
+
+--- The input buffer, created once per session.
+function M.input_buf()
+  if M.inbuf and vim.api.nvim_buf_is_valid(M.inbuf) then return M.inbuf end
+  local b = vim.api.nvim_create_buf(false, true)
+  M.inbuf = b
+  pcall(vim.api.nvim_buf_set_name, b, ("purr: %s question"):format(session().target.key))
+  vim.bo[b].bufhidden, vim.bo[b].swapfile, vim.bo[b].filetype = "hide", false, "markdown"
+  vim.b[b].purr_chat_input = true
+  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, { buffer = b, callback = function()
+    draw_placeholder()
+    require("purr.panel").fit_input()
+  end })
+  common_keys(b)
+  local o = { buffer = b, nowait = true }
+  vim.keymap.set("n", "<CR>", function() M.send_input() end, vim.tbl_extend("force", o, { desc = "purr: send" }))
+  vim.keymap.set({ "n", "i" }, "<C-s>", function() M.send_input() end, vim.tbl_extend("force", o, { desc = "purr: send" }))
+  return b
+end
+
+--- Redraw the input window's winbar and placeholder for the shown thread.
+function M.update_input()
+  local t = M.shown and by_id(M.shown)
+  local w = require("purr.panel").input()
+  if w and t then
+    local cfg = purr().config
+    local bar = M.input_title(t, t.strong and cfg.strong_model or cfg.model):gsub("%%", "%%%%")
+    M.set_hl()
+    vim.api.nvim_set_option_value("winbar", "%#PurrChatDim#" .. bar, { scope = "local", win = w })
+  end
+  draw_placeholder()
 end
 
 --- Open `path` (relative to the review's code, or absolute in it) at `line`
@@ -587,12 +668,15 @@ M.win_opts = { wrap = true, linebreak = true, breakindent = true, breakindentopt
 
 M.SNIPPET_LINES = 6
 M.SPINNER = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
-local live_ns = vim.api.nvim_create_namespace("purr.chat.live") -- the input hint and the running status
+local live_ns = vim.api.nvim_create_namespace("purr.chat.live") -- the running status
 
 local function set_hl()
   local function set(name, link) vim.api.nvim_set_hl(0, name, { link = link, default = true }) end
   set("PurrChatTitle", "Title")
   set("PurrChatYou", "DiagnosticInfo")
+  -- a question's rows: the "you" colour mixed into the background
+  local bg = require("purr.overlay").tint("PurrChatYou", 0.3, true)
+  vim.api.nvim_set_hl(0, "PurrChatYouBg", bg and { bg = bg, default = true } or { link = "CursorLine", default = true })
   set("PurrChatClaude", "DiagnosticHint") -- the colour of the thread signs
   set("PurrChatDim", "Comment")
   set("PurrChatCode", "Normal")
@@ -600,18 +684,31 @@ local function set_hl()
   set("PurrChatKey", "Special")
 end
 M.set_hl = set_hl
+vim.api.nvim_create_autocmd("ColorScheme", {
+  group = vim.api.nvim_create_augroup("purr.ask.hl", {}),
+  callback = set_hl,
+})
 
 local function title(t) return t.id .. " · " .. M.where(t.anchor) end
 
-local function cursor_end(b)
-  for _, w in ipairs(vim.fn.win_findbuf(b)) do
-    vim.api.nvim_win_set_cursor(w, { vim.api.nvim_buf_line_count(b), 0 })
+--- The windows showing `b` that follow its end: their cursor is on the last
+--- line. A window scrolled back to read stays where it is.
+local function following(b)
+  local n = vim.api.nvim_buf_line_count(b)
+  return vim.tbl_filter(function(w) return vim.api.nvim_win_get_cursor(w)[1] >= n end, vim.fn.win_findbuf(b))
+end
+
+local function cursor_end(b, wins)
+  for _, w in ipairs(wins) do
+    if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_buf(w) == b then
+      vim.api.nvim_win_set_cursor(w, { vim.api.nvim_buf_line_count(b), 0 })
+    end
   end
 end
 
 M.snippets = {} -- thread id -> the anchored lines, read once
 
---- The anchored code as virtual lines under the title.
+--- The anchored code as virtual lines under the title (the winbar).
 local function snippet_lines(t)
   if not M.snippets[t.id] then
     local ok, sel = pcall(M.selection, t.anchor)
@@ -631,59 +728,71 @@ local function snippet_lines(t)
   return out
 end
 
---- A header line drawn over its "## …" text: a coloured bar and label.
+--- A header line drawn over its "## …" text: a coloured bar and label. The
+--- padding has no group of its own, so a question's tint shows through.
 local function header_chunks(d, line)
   local chunks = d.kind == "you" and { { "▍ You", "PurrChatYou" } }
     or { { "▍ Claude", "PurrChatClaude" }, d.model and { " · " .. d.model, "PurrChatDim" } or nil }
   local w = 0
   for _, c in ipairs(chunks) do w = w + vim.fn.strdisplaywidth(c[1]) end
   local pad = vim.fn.strdisplaywidth(line) - w
-  if pad > 0 then table.insert(chunks, { (" "):rep(pad), "Normal" }) end
+  if pad > 0 then table.insert(chunks, { (" "):rep(pad) }) end
   return chunks
 end
 
---- The hint on an empty input line and, while thread `t` answers, a status
---- line under the last line (spinner, last tool, how to stop).
-local function draw_live(b, t)
-  vim.api.nvim_buf_clear_namespace(b, live_ns, 0, -1)
-  local lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
-  local run = M.runs[t.id]
-  if run then
-    local k = purr().config.keys
-    vim.api.nvim_buf_set_extmark(b, live_ns, #lines - 1, 0, { virt_lines = { {
-      { M.SPINNER[(run.frame or 0) % #M.SPINNER + 1] .. " ", "PurrChatClaude" },
-      { run.status or "thinking", "PurrChatDim" },
-      { "  " .. k.cancel, "PurrChatKey" }, { " stops", "PurrChatDim" } } } })
-    return
-  end
-  for _, d in ipairs(M.decorations(lines, t)) do
-    if d.kind == "input" and d.empty and d.row < #lines then
-      local first = #t.messages == 0
-      vim.api.nvim_buf_set_extmark(b, live_ns, d.row, 0, { virt_text_pos = "overlay", virt_text = {
-        { first and "Ask about these lines" or "Ask a follow-up", "PurrChatDim" },
-        { t.strong and (" (" .. purr().config.strong_model .. ")") or "", "PurrChatDim" },
-        { " · ", "PurrChatDim" }, { "<C-s>", "PurrChatKey" }, { " sends", "PurrChatDim" } } })
-    end
+--- The title of the thread on the winbar of every window showing the chat.
+local function title_bar(b, t)
+  local bar = "%#PurrChatTitle#" .. title(t):gsub("%%", "%%%%")
+  for _, w in ipairs(vim.fn.win_findbuf(b)) do
+    vim.api.nvim_set_option_value("winbar", bar, { scope = "local", win = w })
   end
 end
 
---- Draw the title, the anchored code, the headers, tool lines and notes
---- of thread `t` over the chat buffer's text.
+--- While thread `t` answers, a status line under the last line (spinner,
+--- last tool, how to stop).
+local function draw_live(b, t)
+  vim.api.nvim_buf_clear_namespace(b, live_ns, 0, -1)
+  local run = M.runs[t.id]
+  if not run then return end
+  local k = purr().config.keys
+  vim.api.nvim_buf_set_extmark(b, live_ns, vim.api.nvim_buf_line_count(b) - 1, 0, { virt_lines = { {
+    { M.SPINNER[(run.frame or 0) % #M.SPINNER + 1] .. " ", "PurrChatClaude" },
+    { run.status or "thinking", "PurrChatDim" },
+    { "  " .. k.cancel, "PurrChatKey" }, { " stops", "PurrChatDim" } } } })
+end
+
+local GAP = { { { " " } } } -- a blank virtual line between turns
+
+--- Draw the title, the anchored code, the headers, the gaps between turns,
+--- the questions' tint, tool lines and notes of thread `t` over the chat
+--- buffer's text.
 local function decorate(b, t)
   set_hl()
   vim.api.nvim_buf_clear_namespace(b, hl_ns, 0, -1)
+  title_bar(b, t)
   local lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
-  vim.api.nvim_buf_set_extmark(b, hl_ns, 0, 0, { end_col = #lines[1], hl_group = "PurrChatTitle",
-    virt_lines = snippet_lines(t) })
+  -- The anchored code goes above the first turn, which follows an empty first
+  -- line: virtual lines above a buffer's first line only show once scrolled
+  -- past it. Hanging it below that empty line instead made Neovim 0.13
+  -- segfault in decor_virt_lines when a chat window's cursor moved (with the
+  -- turns' gaps drawn too), so every block of virtual lines here sits above a header.
+  local snippet = snippet_lines(t) or {}
+  table.insert(snippet, GAP[1])
   for _, d in ipairs(M.decorations(lines, t)) do
     local line = lines[d.row + 1]
     if d.kind == "you" or d.kind == "claude" then
-      local o = { virt_text_pos = "overlay", virt_text = header_chunks(d, line) }
+      local o = { virt_text_pos = "overlay", virt_text = header_chunks(d, line), hl_mode = "combine",
+        line_hl_group = d.kind == "you" and "PurrChatYouBg" or nil }
       vim.api.nvim_buf_set_extmark(b, hl_ns, d.row, 0, o)
+      -- a blank line above each turn; above the first one, the anchored code too
+      vim.api.nvim_buf_set_extmark(b, hl_ns, d.row, 0, { virt_lines = d.row == 1 and snippet or GAP,
+        virt_lines_above = true })
       if d.usage then
         vim.api.nvim_buf_set_extmark(b, hl_ns, d.row, 0, { virt_text_pos = "eol",
           virt_text = { { M.usage_short(d.usage), "PurrChatDim" } } })
       end
+    elseif d.kind == "you_text" then
+      vim.api.nvim_buf_set_extmark(b, hl_ns, d.row, 0, { line_hl_group = "PurrChatYouBg" })
     elseif d.kind == "tool" or d.kind == "note" then
       vim.api.nvim_buf_set_extmark(b, hl_ns, d.row, 0, { end_col = #line, priority = 200,
         hl_group = d.kind == "tool" and "PurrChatDim" or "PurrChatNote" })
@@ -692,29 +801,22 @@ local function decorate(b, t)
   draw_live(b, t)
 end
 
---- Draw thread `t` into the chat buffer (when it is the one shown).
-function M.draw(t)
+--- Draw thread `t` into the chat buffer (when it is the one shown). Windows
+--- on its last line follow; `jump` moves every window showing it to the end.
+function M.draw(t, jump)
   if M.shown ~= t.id then return end
   local b = M.buf()
   local run = M.runs[t.id]
   local lines = M.render(t, run and run.model, run and run.view)
-  if not run and M.drafts[t.id] then -- a half-typed question goes back under "## You"
-    table.remove(lines)
-    vim.list_extend(lines, vim.split(M.drafts[t.id], "\n", { plain = true }))
-    M.drafts[t.id] = nil
-  end
-  table.insert(lines, 1, title(t))
-  table.insert(lines, 2, "")
+  table.insert(lines, 1, "") -- the anchored code is drawn under it (decorate)
+  local wins = jump and vim.fn.win_findbuf(b) or following(b)
   vim.bo[b].modifiable = true
   vim.api.nvim_buf_set_lines(b, 0, -1, false, lines)
-  vim.bo[b].modifiable = not run
+  vim.bo[b].modifiable = false
   vim.bo[b].modified = false
   decorate(b, t)
-  cursor_end(b)
+  cursor_end(b, wins)
 end
-
---- Redraw the input hint / running status of thread `t`.
-function M.redraw_live(t) draw_live(M.buf(), t) end
 
 --- The spinner of running answers: one timer while any answer runs.
 local spinner
@@ -739,6 +841,7 @@ end
 local function append(t, text)
   if M.shown ~= t.id then return end
   local b = M.buf()
+  local wins = following(b)
   local last = vim.api.nvim_buf_line_count(b) - 1
   local col = #vim.api.nvim_buf_get_lines(b, last, last + 1, false)[1]
   vim.bo[b].modifiable = true
@@ -746,7 +849,7 @@ local function append(t, text)
   vim.bo[b].modifiable = false
   vim.bo[b].modified = false
   decorate(b, t)
-  cursor_end(b)
+  cursor_end(b, wins)
 end
 
 --- The window showing the chat: the Purr panel on its `chat` view. Opens it if needed.
@@ -759,22 +862,31 @@ local function chat_win()
   return panel.win()
 end
 
---- Show thread `t` in the chat (keeping a half-typed question of the one shown
---- before); `focus` moves the cursor there. Returns buffer, window.
-function M.show(t, focus)
-  local b = M.buf()
-  if M.shown and M.shown ~= t.id and not M.runs[M.shown] then
-    local q = M.input(vim.api.nvim_buf_get_lines(b, 0, -1, false))
+--- Make `id` the shown thread: the input's text becomes the draft of the
+--- thread shown before, and the new thread's draft (if any) the input's.
+local function switch_to(id)
+  if M.shown == id then return end
+  if M.shown then
+    local q = M.input_text()
     M.drafts[M.shown] = q ~= "" and q or nil
   end
+  M.shown = id
+  local draft = M.drafts[id]
+  M.drafts[id] = nil
+  if draft or M.input_text() ~= "" then set_input(draft or "") end
+end
+
+--- Show thread `t` in the chat (keeping a half-typed question of the one shown
+--- before); `focus` moves the cursor to the input. Returns buffer, window.
+function M.show(t, focus)
+  local b = M.buf()
   local changed = M.shown ~= t.id
-  M.shown = t.id
+  switch_to(t.id)
   local w = chat_win()
-  if changed or vim.api.nvim_buf_line_count(b) < 2 then M.draw(t) end
-  if focus and w then
-    vim.api.nvim_set_current_win(w)
-    vim.api.nvim_win_set_cursor(w, { vim.api.nvim_buf_line_count(b), 0 })
-  end
+  if changed or vim.api.nvim_buf_line_count(b) < 2 then M.draw(t, true) end
+  local panel = require("purr.panel")
+  local iw = w and panel.input_win(true)
+  if focus and (iw or w) then vim.api.nvim_set_current_win(iw or w) end
   return b, w
 end
 
@@ -790,8 +902,10 @@ function M.on_show()
   local t = (M.shown and by_id(M.shown)) or M.last_thread()
   if not t then return false end
   if M.shown ~= t.id then
-    M.shown = t.id
-    M.draw(t)
+    switch_to(t.id)
+    M.draw(t, true)
+  else
+    title_bar(M.buf(), t)
   end
   return true
 end
@@ -868,12 +982,13 @@ function M.first_prompt(t, question, with_diff)
 end
 
 --- Ask `question` in thread `t`: a fresh session for the first question, a
---- resumed one for follow-ups. `strong` picks the stronger model.
+--- resumed one for follow-ups. `strong` picks the stronger model. Returns
+--- true when the question was taken (even if claude then failed to start).
 function M.send(t, question, strong)
   local s = session()
   local cfg = purr().config
   question = vim.trim(question or "")
-  if question == "" then return notify("type a question under \"" .. M.YOU .. "\", then :w") end
+  if question == "" then return notify("type a question in the input under the chat, then <CR>") end
   if M.runs[t.id] then return notify(t.id .. " is still answering; " .. cfg.keys.cancel .. " stops it") end
   if vim.fn.executable(cfg.claude) ~= 1 then
     return notify(("`%s` not found on PATH; the chat needs the Claude Code CLI"):format(cfg.claude), vim.log.levels.ERROR)
@@ -890,14 +1005,14 @@ function M.send(t, question, strong)
   M.last_input = input
   table.insert(t.messages, { role = "user", text = question, at = now() })
   t.model = model
-  local answer = { role = "assistant", model = model, text = "" }
+  local answer = { role = "assistant", model = model, text = "", tools = {} }
   -- view: the text and tool lines shown; status: what the status line says
   local run = { model = model, answer = answer, view = "", status = "thinking" }
   M.runs[t.id] = run
   spin()
-  M.drafts[t.id] = nil
   save(t)
-  M.draw(t)
+  M.draw(t, true)
+  M.update_input()
   local parser, stderr = M.parser(), {}
   local root = vim.fn.resolve(s.top)
 
@@ -911,6 +1026,7 @@ function M.send(t, question, strong)
         run.status = "answering"
         append(t, ev.text)
       elseif ev.kind == "tool" then
+        table.insert(answer.tools, ev.name)
         run.status = M.tool_text(ev, root)
         local note = "_› " .. run.status .. "_\n"
         local sep = (run.view ~= "" and not run.view:match("\n$")) and "\n" or ""
@@ -939,6 +1055,7 @@ function M.send(t, question, strong)
       answer.note = ("claude exited with code %s%s"):format(code, err ~= "" and (": " .. err) or "")
     end
     answer.text = vim.trim(answer.text)
+    if #answer.tools == 0 then answer.tools = nil end
     if answer.text == "" and not answer.note then answer.note = "no answer" end
     answer.at = now()
     table.insert(t.messages, answer)
@@ -956,15 +1073,16 @@ function M.send(t, question, strong)
   }, function(obj) vim.schedule(function() finish(obj.code) end) end)
   if not ok then
     M.runs[t.id] = nil
+    answer.tools = nil
     answer.note = "could not start claude: " .. tostring(proc)
     answer.at = now()
     table.insert(t.messages, answer)
     save(t)
     M.draw(t)
-    return
+    return true
   end
   run.proc = proc
-  return proc
+  return true
 end
 
 --- Open the thread for `anchor` ({ file, startLine, endLine, side }): the one
@@ -988,7 +1106,8 @@ function M.start(anchor, question, strong, covering)
   local b, w = M.show(t, true)
   if question and question ~= "" then
     M.send(t, question, strong)
-  elseif w and not M.runs[t.id] then
+  elseif w then
+    M.update_input() -- the winbar names the strong model
     vim.cmd.startinsert({ bang = true })
   end
   return t, b
@@ -1004,14 +1123,14 @@ function M.anchor_here(l1, l2)
 end
 
 --- :[range]Purr ask[!] [question] (and a / A, <localleader>a / <localleader>A). In the
---- chat buffer: send the question as a follow-up.
+--- chat or its input: send the question (else the input's) as a follow-up.
 function M.ask(o, question)
   o = o or {}
   question = vim.trim(question or "")
-  if vim.b.purr_chat then
+  if vim.b.purr_chat or vim.b.purr_chat_input then
+    if question == "" then return M.send_input(o.bang) end
     local t = M.shown and by_id(M.shown)
     if not t then return notify("no chat here: ask about a line first") end
-    if question == "" then question = M.input(vim.api.nvim_buf_get_lines(0, 0, -1, false)) end
     return M.send(t, question, o.bang)
   end
   local ranged = (o.range or 0) > 0
@@ -1096,6 +1215,8 @@ function M.history()
   M.render_history()
   local w = panel.win()
   vim.api.nvim_win_set_buf(w, M.hist.buf)
+  vim.api.nvim_set_option_value("winbar", "", { scope = "local", win = w })
+  panel.input_win(false)
   vim.api.nvim_set_current_win(w)
   local first = 3
   for l, id in pairs(M.hist.rows) do if id == M.shown then first = l end end
@@ -1155,8 +1276,10 @@ end
 function M.stop()
   for id in pairs(M.runs) do M.cancel(id) end
   M.shown, M.drafts, M.snippets = nil, {}, {}
-  if M.own and vim.api.nvim_buf_is_valid(M.own) then pcall(vim.api.nvim_buf_delete, M.own, { force = true }) end
-  M.own = nil
+  for _, b in pairs({ own = M.own, input = M.inbuf }) do
+    if vim.api.nvim_buf_is_valid(b) then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
+  end
+  M.own, M.inbuf = nil, nil
 end
 
 vim.api.nvim_create_autocmd("VimLeavePre", {
