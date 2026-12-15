@@ -8,7 +8,9 @@ bash CLI, `bin/purr`. Before changing code, read:
   caveats);
 - `docs/agents.md`: the file contract (`.purr/<key>/`, `guide.json`,
   comments, the CLI). Changing a format there is a breaking change for
-  every guide producer.
+  every guide producer;
+- `docs/plan.md`, when you were given a task from it (T1, T2, …): the spec
+  for that task, what is out of scope and which tasks touch the same files.
 
 Rules:
 
