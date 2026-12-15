@@ -10,9 +10,15 @@ changing anything non-trivial. For the file formats, see
   files; `setup()` takes a few options. If a feature needs more than a small
   module, leave it out and add it to [Follow-ups](#follow-ups).
 - **No agent needed to review.** The user starts every review. An agent only
-  reads or writes files under `.purr/` and may run `purr`.
+  reads or writes files under `.purr/` and may run `purr`. When purr runs an
+  agent itself (a chat, a guide), it hands it everything that would need a
+  shell (the diff, the target), so the agent gets read and search tools only.
 - **Files are the contract.** purr owns `review.json` and `comments.md`; a
-  guide producer owns `guide.json`. Neither writes the other's files.
+  guide producer writes `guide.json`, and every guide goes through the same
+  validation (`guide.check`). purr's own guide run (`:Purr guide`) is one
+  more producer: it writes `guide.json` only after that validation, and
+  `purr validate` and outside producers work as before. Producers never
+  write purr's files.
 - **The real files are the only view.** You review in the buffers you
   already use, with your LSP, explorer and pickers: the diff is drawn over
   them inline, or side by side with the base version.
@@ -56,16 +62,19 @@ lua/purr/git.lua         diff parsing (pure) + git calls
 lua/purr/store.lua       .purr paths, exclude entry, target/review/threads I/O, the review list
 lua/purr/guide.lua       guide decode + validate (pure), review order, sections, steps
 lua/purr/model.lua       viewed marks: file and section hashes, roll-up (pure)
+lua/purr/hl.lua          colour helpers: blend, tint
 lua/purr/overlay.lua     the review view: overlay, side by side, file keys, ]] / [[ / viewed, highlights
 lua/purr/panel.lua       the Purr panel: files / comments / chat views
 lua/purr/tree.lua        file / section tree for the panel (build is pure)
 lua/purr/overview.lua    the overview, a dashboard in its own tab page
 lua/purr/comments.lua    comment model (pure), boxes, floats, comments.md
 lua/purr/ask.lua         chats: prompt, claude args, stream parser (pure), UI
+lua/purr/guidegen.lua    :Purr guide: prompt and JSON extraction (pure), the background claude run
 lua/purr/submit.lua      GitHub review: payload (pure), submit buffer, gh api
 lua/purr/cli.lua         bin/purr subcommands
 lua/purr/health.lua      :checkhealth purr
-skills/                  Claude Code skills (purr-guide, purr-address)
+skills/                  Claude Code skills (purr-guide, purr-address); purr-guide/guide.md is
+                         also :Purr guide's instructions
 fixtures/                demo repo builder, demo guide, recorded chat stream
 tests/                   run.lua (tiny runner) + *_spec.lua, golden files
 ```
@@ -119,7 +128,7 @@ review in the main checkout. `store.home(top)` maps a worktree back to its
 `init.open` gives a worktree review a tab page with `:tcd` to the worktree
 (`session.tab`); `:Purr close` closes it. The chat runs in the worktree with
 `--add-dir` on `.purr/<key>/` for the diff. `store.clean` (`:Purr clean`,
-`:Purr reviews` → Remove, `purr clean`) runs `git worktree remove --force`
+`:Purr reviews!`, `purr clean`) runs `git worktree remove --force`
 and `prune` before deleting the directory. A PR head that isn't local is
 fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
 
@@ -129,7 +138,8 @@ fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
   removed blocks. A removed run shows as virtual lines above its
   replacement, or below the preceding line for a pure deletion. Tints are
   `line_hl_group` at priority 10, under everything else.
-- Comment and finding boxes are virtual lines under their last line, built
+- Comment and finding boxes are virtual lines under their last line (a
+  coloured `▎` bar and a tinted background, colours from `lua/purr/hl.lua`), built
   by `comments.lua` and placed by `overlay.mark`. In guide order the current section's
   box (`comments.section_box`) sits above its hunk; collapsed boxes are
   keyed `c:`, `f:` or `s:` plus the id on the session.
@@ -139,6 +149,10 @@ fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
 - **Keys** are buffer-local on changed files (`map_keys` on `BufWinEnter`),
   removed from every buffer on `:Purr close`. A buffer-local mapping they
   shadow (a filetype's `]]`) is saved and put back then.
+  `init.resolve_keys` (pure) turns `file_keys` and `prefix` into the keys
+  actually mapped; read keys only through it. `g?` (`overlay.help`) lists
+  them from `overlay.key_desc`. The bare `<Tab>` in the panel and chat is
+  not a file key and never moves with the prefix.
 - **The diff off** (`:Purr overlay`) keeps `overlay.change_marks` (pure):
   added lines `PurrAdded`, lines in a run that also removes lines
   `PurrChanged`, a sign before a pure removal. `]]` / `[[` stop at the first
@@ -157,7 +171,11 @@ fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
 ## The panel and the overview
 
 The panel (one split, right of the code) shows `files`, `comments` or
-`chat`. `comments` is `comments.file_list` (pure) for the current file;
+`chat`. Its windows use `PurrPanelNormal` (linked to `NormalFloat`) so it
+reads as a sidebar. `files` starts with a header (`tree.header`: target,
+files or sections viewed, open findings and comments) and a blank line, so
+every row below is shifted by `layout.offset`; `▸` marks the current file or
+section and `panel.follow` redraws the tree when it changes. `comments` is `comments.file_list` (pure) for the current file;
 `panel.follow` redraws it when the current file changes.
 
 The overview is a dashboard, so it gets a tab page of its own rather than
@@ -217,15 +235,65 @@ the history (`ask.history_lines`, one row per thread); the panel's view stays
 shows it, any other from the code on disk or, without a worktree, the head
 commit, at the cited line in the code window.
 
-The chat buffer's text is the transcript (`ask.render`): `## You` and
-`## Claude` headers, which `ask.input` reads the question under and `]]`
-jumps between. Everything else is extmarks drawn by `ask.decorations` (pure)
-and `decorate`: header labels overlaid on the `##` lines, the anchored code
-as virtual lines under the title, the usage at the end of each answer's
-header, and, in their own namespace, the hint on an empty input line and
-the status line (spinner, last tool) of a running answer. The chat window
-sets `conceallevel=2` and the buffer starts treesitter markdown, so `code`
-and emphasis lose their markup and code sketches are highlighted.
+The chat buffer's text is the transcript (`ask.render`): an empty first
+line, then `## You` and `## Claude` headers, which `]]` jumps between, with
+no blank lines between turns. It is never modifiable by the user
+(`buftype=nofile`; purr lifts `modifiable` only while it writes). A
+finished answer's tool calls are folded into one line
+(`ask.tools_summary`, from the tool names saved on the answer as `tools`);
+a running answer shows them one by one. Everything else is drawn: the
+thread's title on the chat window's winbar, and extmarks from
+`ask.decorations` (pure) and `decorate`: the anchored code as virtual
+lines above the first turn, under the empty first line (virtual lines
+*above* a buffer's first line only show once you scroll past it, and
+virtual lines hanging *below* that empty line, together with the turns'
+gaps, made Neovim 0.13 segfault in `decor_virt_lines` when a chat window's
+cursor moved, so every block of virtual lines sits above a header), header
+labels overlaid on the `##` lines with a blank virtual line above each
+turn, the
+questions' rows tinted (`PurrChatYouBg`, `PurrChatYou` mixed into `Normal`
+with `overlay.tint`), the usage at the end of each answer's header, and,
+in its own namespace, the status line (spinner, last tool) of a running
+answer. The chat window sets `conceallevel=2` and the buffer
+starts treesitter markdown, so `code` and emphasis lose their markup and
+code sketches are highlighted.
+
+The question is typed in a separate **input window**: a split under the
+panel window (`panel.input_win`, 3 to 10 rows, fitted to its text) with a
+scratch buffer that `ask.lua` owns (`ask.input_buf`: its keys, the
+placeholder, the winbar). The panel owns the layout: `panel.show` opens the
+input when the `chat` view shows a thread and closes it for any other view,
+the history, `hide` and a panel window closed by hand (`WinClosed`).
+`panel.win()` is still the main panel window; `panel.is_panel` covers both,
+so `overlay.code_win` never picks the input. The input buffer is shared by
+the threads: switching threads moves its text into `ask.drafts` and back.
+A redraw or streamed chunk moves only the windows whose cursor was on the
+transcript's last line (`following`), so a reader who scrolled back keeps
+their place; sending a question moves every chat window to the end.
+
+## Writing the guide
+
+`:Purr guide [model]` (`guidegen.lua`) runs `claude -p` in the background
+with the same lock-down as a chat (`ask.args` with `max_turns =
+guidegen.MAX_TURNS`, 40, and its own rules): read and search tools only,
+user settings, no MCP, no slash commands, cwd `session.top`, `--add-dir` on
+`.purr/<key>/` in a worktree review. `ask.write_diff` writes the whole diff
+first, and the prompt (`guidegen.prompt`, pure) holds the target, the PR
+title and body, base and head, the files changed, the diff's path and the
+instructions from `skills/purr-guide/guide.md`, read from the runtimepath so
+the skill and purr share one text.
+
+The answer is the guide JSON: `guidegen.extract` takes the last
+`` ```json `` block, or the whole answer when it is bare JSON.
+`guide.check_text` (what `guide.load` uses) validates it against the
+session's files. Valid: purr writes `guide.json` and calls `init.refresh()`,
+which keeps every window on its buffer and line; only the panel and boxes
+change. Errors: the same session is resumed once with the error list
+(`guidegen.retry_prompt`); a second failure goes to `guide.rejected.json`.
+One run at a time (`guidegen.run`); its progress (spinner, last tool) is on
+the panel's statusline (`guidegen.status`). `:Purr close`, a new session and
+`VimLeavePre` stop it, and an answer that arrives for a closed session is
+dropped.
 
 ## Tests
 
@@ -234,7 +302,8 @@ and emphasis lose their markup and code sketches are highlighted.
 `fixtures/make-demo-repo.sh` (fixed authors and dates, so commit ids are
 stable). They assert on buffer lines, extmarks, folds, floats and the files
 written. `gh` and `claude` are stubbed on `PATH`: the `claude` stub replays
-`fixtures/chat-stream.jsonl`. `tests/docs_spec.lua` checks that the README,
+`fixtures/chat-stream.jsonl`; the guide tests build their stream around
+`fixtures/demo-guide.json`. `tests/docs_spec.lua` checks that the README,
 `:help purr` and the skills mention every key, subcommand and CLI command,
 and that the skill's example guide validates.
 
@@ -246,6 +315,10 @@ panel to leave the code window room.
 ## Follow-ups
 
 Ideas that fit the design but aren't built yet:
+
+- **Guide run vs. another producer.** `:Purr guide` asks before replacing
+  a `guide.json` when it starts, not again when its answer lands; a guide
+  another tool wrote in between is replaced. Small.
 
 - **Comments that follow the code.** Anchors are line numbers. Storing the
   anchored lines' text and re-finding the nearest match on open would keep

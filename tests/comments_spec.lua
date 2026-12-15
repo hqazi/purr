@@ -46,23 +46,43 @@ describe("pure", function()
     assert.equal({}, cm.file_list(review, findings, "c.py", 40).lines)
   end)
 
-  it("boxes: open with a border, resolved as a dim line and the reply", function()
+  it("boxes: open with a bar, resolved as a dim line and the reply", function()
     local b = cm.box({ id = "c1", type = "issue", body = "Too long a line here", status = "open" }, 22)
-    assert.equal(4, #b)
+    assert.equal(3, #b)
     local function text(l) return table.concat(vim.tbl_map(function(c) return c[1] end, l)) end
-    assert.equal(" ╭─ you · issue ── c1 ╮", text(b[1]))
-    assert.equal(" │ Too long a line    │", text(b[2]))
-    assert.equal(" ╰────────────────────╯", text(b[4]))
+    assert.equal(" ▎ you · issue     c1 ", text(b[1]))
+    assert.equal(" ▎ Too long a line    ", text(b[2]))
+    assert.equal(" ▎ here               ", text(b[3]))
+    -- the bar follows the type, the rest sits on the type's background
+    assert.equal("PurrCommentType_issue", b[2][2][2])
+    assert.equal({ "PurrCommentBody", "PurrCommentBg_issue" }, b[2][3][2])
+    assert.equal("PurrCommentBg_issue", b[1][4][2])
     local r = cm.box({ id = "c2", type = "note", body = "x\ny", status = "resolved", reply = "done" }, 40)
     assert.equal({ " ✓ c2 · note · resolved  x", "   ↳ done" }, vim.tbl_map(text, r))
+  end)
+
+  it("the bar group follows severity for findings, type for comments and the section's own", function()
+    local function bar(l) return l[2][2] end
+    for _, sev in ipairs({ "required", "optional", "nit" }) do
+      local b = cm.finding_box({ id = "f1", severity = sev, title = "t", body = "b" }, 40, "open")
+      assert.equal("PurrFinding_" .. sev, bar(b[1]))
+      assert.equal({ "PurrFinding_" .. sev, "PurrFindingBg_" .. sev }, b[1][3][2])
+      assert.equal("PurrFindingBg_" .. sev, b[2][3][2][2])
+      assert.equal("PurrFinding_" .. sev, bar(cm.finding_box({ id = "f1", severity = sev, title = "t" }, 40, "open", true)[1]))
+    end
+    for _, ty in ipairs(cm.types) do
+      assert.equal("PurrCommentType_" .. ty, bar(cm.box({ id = "c1", type = ty, body = "x", status = "open" }, 30)[1]))
+    end
+    assert.equal("PurrSectionBorder", bar(cm.section_box({ id = "s1", title = "t", tier = "read" }, 40)[1]))
+    assert.equal({ "PurrSectionTitle", "PurrSectionBg" }, cm.section_box({ id = "s1", title = "t", tier = "read" }, 40)[1][3][2])
   end)
 
   it("collapsed boxes: one line, cut to the width; set_collapsed toggles", function()
     local function text(l) return table.concat(vim.tbl_map(function(c) return c[1] end, l)) end
     local c = { id = "c1", type = "issue", body = "Too long a line here\nsecond", status = "open" }
-    assert.equal({ " ▸ c1 · issue  Too long a…" }, vim.tbl_map(text, cm.box(c, 26, true)))
+    assert.equal({ " ▎ ▸ c1 · issue  Too long…" }, vim.tbl_map(text, cm.box(c, 26, true)))
     local f = { id = "f1", severity = "nit", title = "Rename it", body = "b" }
-    assert.equal({ " ▸ AI f1 · nit  Rename it" }, vim.tbl_map(text, cm.finding_box(f, 40, "open", true)))
+    assert.equal({ " ▎ ▸ AI f1 · nit  Rename it" }, vim.tbl_map(text, cm.finding_box(f, 40, "open", true)))
     local r = { id = "c2", type = "note", body = "x", status = "resolved", reply = "done" }
     assert.equal({ " ✓ c2 · note · resolved  x" }, vim.tbl_map(text, cm.box(r, 40, true)))
     local s = {}
@@ -73,19 +93,18 @@ describe("pure", function()
     assert.equal({}, s.collapsed)
   end)
 
-  it("section box: title and tier on the border, why and check inside; collapsed: one line", function()
+  it("section box: title and tier on the head row, why and check inside; collapsed: one line", function()
     local function text(l) return table.concat(vim.tbl_map(function(c) return c[1] end, l)) end
     local sec = { id = "s1", n = 1, title = "Routes", tier = "read", tags = { "entry point" },
       why = { "The handlers call can_read before loading a notebook." }, check = "Is every route covered?" }
     assert.equal({
-      " ╭─ § 1 · read · entry point ─────────────────────╮",
-      " │ Routes                                         │",
-      " │ • The handlers call can_read before loading a  │",
-      " │   notebook.                                    │",
-      " │ ? Is every route covered?                      │",
-      " ╰────────────────────────────────────────────────╯",
+      " ▎ § 1 · read · entry point                       ",
+      " ▎ Routes                                         ",
+      " ▎ • The handlers call can_read before loading a  ",
+      " ▎   notebook.                                    ",
+      " ▎ ? Is every route covered?                      ",
     }, vim.tbl_map(text, cm.section_box(sec, 50)))
-    assert.equal({ " ▸ § 1 · read  Routes" }, vim.tbl_map(text, cm.section_box(sec, 50, true)))
+    assert.equal({ " ▎ ▸ § 1 · read  Routes" }, vim.tbl_map(text, cm.section_box(sec, 50, true)))
     local s = {}
     assert.equal(true, cm.set_collapsed(s, {}, {}, { sec }))
     assert.equal({ true, false }, { cm.is_collapsed(s, sec, "s"), cm.is_collapsed(s, sec) })
@@ -189,19 +208,19 @@ describe("comments in real files", function()
 
   it("boxes under the anchored lines and counts in the panel", function()
     local v = virt()
-    assert.equal("╭─ you · issue ─", v[auth][1]:sub(1, #"╭─ you · issue ─"))
-    assert.equal("│ Is authz imported", v[auth][2]:sub(1, #"│ Is authz imported"))
+    assert.equal("▎ you · issue", v[auth][1]:sub(1, #"▎ you · issue"))
+    assert.equal("▎ Is authz imported", v[auth][2]:sub(1, #"▎ Is authz imported"))
     assert.truthy(v[range], "range box under its last line")
     assert.truthy(v[del], "base box in the removed block")
     assert.truthy(v[1], "file box above the first line")
-    assert.equal("      M notebooks.py 4", tree_line("notebooks.py"))
+    assert.equal("    ▸ M notebooks.py 4", tree_line("notebooks.py"))
   end)
 
   it(":Purr collapse folds the boxes on the line, ! all of them, again expands", function()
     at(auth)
     vim.cmd("Purr collapse")
     assert.equal(1, #virt()[auth])
-    assert.matches("^▸ c1 · issue  Is authz", virt()[auth][1])
+    assert.matches("^▎ ▸ c1 · issue  Is authz", virt()[auth][1])
     assert.truthy(#virt()[range] > 1, "other boxes stay open")
     vim.cmd("Purr collapse!")
     assert.equal(1, #virt()[range])
@@ -231,7 +250,7 @@ describe("comments in real files", function()
     assert.equal("resolved", review().comments[1].status)
     assert.equal(1, #virt()[auth])
     assert.matches("^✓ c1 · issue · resolved", virt()[auth][1])
-    assert.equal("      M notebooks.py 3", tree_line("notebooks.py"))
+    assert.equal("    ▸ M notebooks.py 3", tree_line("notebooks.py"))
     keys("<CR>x")
     assert.equal("open", review().comments[1].status)
     at(del)

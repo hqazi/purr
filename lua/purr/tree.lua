@@ -50,14 +50,35 @@ local function count_files(node)
   return n
 end
 
+--- The header lines of the files view (pure). `ctx`: { target, viewed, total,
+--- sections = { viewed, total }? (with guide sections they are counted instead
+--- of files), findings = open findings, comments = open comments,
+--- note = text for the end of the last line, e.g. a guide run's progress }.
+function M.header(ctx)
+  local t = ctx.target or {}
+  local first = t.kind == "pr" and ("PR #%d %s"):format(t.number or 0, t.title or ""):gsub("%s+$", "")
+    or t.kind == "branch" and ("branch " .. (t.branch or "?"))
+    or "uncommitted changes"
+  local second = ctx.sections
+      and ("%d of %d sections viewed"):format(ctx.sections.viewed, ctx.sections.total)
+    or ("%d of %d files viewed"):format(ctx.viewed or 0, ctx.total or 0)
+  local third = ("findings %d · comments %d open"):format(ctx.findings or 0, ctx.comments or 0)
+  if ctx.note and ctx.note ~= "" then third = third .. " · " .. ctx.note end
+  return { first, second, third }
+end
+
 --- Lay out the tree. `entries` = model.build(…).files ({ file, viewed }); opts:
 ---   collapsed = { [dir] = true }, counts = { [path] = n } (comments + findings),
 ---   guide = a valid guide: the files flat in `entries` order (guide.order)
 ---   under "To read" and "Skim or trust" instead of the directory tree;
 ---   sections = panel.sections (guide order): { sec, viewed }, the sections
----   numbered, with their files beneath (rows carry `section`).
---- Returns { lines, rows, hls, file_line, viewed, total }:
----   rows[l] = { kind = "overview"|"group"|"section"|"dir"|"file"|"blank"|"footer",
+---   numbered, with their files beneath (rows carry `section`);
+---   header = the context of `M.header` (target, findings, comments, note):
+---   the lines come first, then a blank line, so every row below them is
+---   shifted by `offset`; current = the file index shown in the code window
+---   (marked ▸), current_section likewise for sections.
+--- Returns { lines, rows, hls, file_line, viewed, total, offset }:
+---   rows[l] = { kind = "header"|"overview"|"group"|"section"|"dir"|"file"|"blank",
 ---               file = i?, dir = path?, section = k? }
 ---   hls = { { line, start_col, end_col, group } } (0-based, bytes)
 ---   file_line[i] = the line showing file i, or its collapsed directory;
@@ -65,12 +86,29 @@ end
 function M.build(entries, opts)
   opts = opts or {}
   local collapsed, counts = opts.collapsed or {}, opts.counts or {}
-  local t = { lines = {}, rows = {}, hls = {}, file_line = {}, viewed = 0, total = #entries }
+  local t = { lines = {}, rows = {}, hls = {}, file_line = {}, viewed = 0, total = #entries, offset = 0 }
   local function add(text, row, spans)
     table.insert(t.lines, text)
     table.insert(t.rows, row)
     for _, s in ipairs(spans or {}) do table.insert(t.hls, { #t.lines - 1, s[1], s[2], s[3] }) end
     return #t.lines
+  end
+  if opts.header then
+    local ctx = vim.tbl_extend("force", opts.header, { total = #entries, viewed = 0 })
+    for _, e in ipairs(entries) do
+      if e.viewed == "viewed" then ctx.viewed = ctx.viewed + 1 end
+    end
+    if opts.sections and #opts.sections > 0 then
+      ctx.sections = { viewed = 0, total = #opts.sections }
+      for _, se in ipairs(opts.sections) do
+        if se.viewed == "viewed" then ctx.sections.viewed = ctx.sections.viewed + 1 end
+      end
+    end
+    for k, text in ipairs(M.header(ctx)) do
+      add(text, { kind = "header" }, { { 0, #text, k == 1 and "PurrTreeTarget" or "PurrTreeDim" } })
+    end
+    add("", { kind = "blank" })
+    t.offset = #t.lines
   end
   add("Overview", { kind = "overview" }, { { 0, #"Overview", "PurrTreeOverview" } })
 
@@ -78,12 +116,17 @@ function M.build(entries, opts)
     local e = entries[i]
     if e.viewed == "viewed" then t.viewed = t.viewed + 1 end
     local mark = ({ viewed = "✓", changed = "~" })[e.viewed] or " "
+    if opts.current == i then mark = "▸" end
     local letter = model.letter(e.file)
     local n = counts[e.file.path] or 0
     local head = indent .. mark .. " "
     local text = head .. letter .. " " .. name .. (n > 0 and (" " .. n) or "")
     local spans = { { #head, #head + 1, "PurrTreeStatus" .. letter:gsub("%?", "U") } }
-    if e.viewed then table.insert(spans, { #indent, #indent + #mark, e.viewed == "viewed" and "PurrTreeViewed" or "PurrTreeChanged" }) end
+    if opts.current == i then
+      table.insert(spans, { #indent, #indent + #mark, "PurrTreeCurrent" })
+    elseif e.viewed then
+      table.insert(spans, { #indent, #indent + #mark, e.viewed == "viewed" and "PurrTreeViewed" or "PurrTreeChanged" })
+    end
     if e.viewed == "viewed" then table.insert(spans, { #head + 2, #head + 2 + #name, "PurrTreeDim" }) end
     if n > 0 then table.insert(spans, { #text - #tostring(n), #text, "PurrTreeCount" }) end
     if tag then
@@ -93,12 +136,7 @@ function M.build(entries, opts)
     t.file_line[i] = add(text, { kind = "file", file = i }, spans)
   end
 
-  local function footer()
-    add("", { kind = "blank" })
-    local text = ("%d/%d viewed"):format(t.viewed, t.total)
-    add(text, { kind = "footer" }, { { 0, #text, "PurrTreeDim" } })
-    return t
-  end
+  local function footer() return t end
 
   -- Guide order: the sections, numbered, each with its files beneath.
   if opts.sections and #opts.sections > 0 then
@@ -113,10 +151,15 @@ function M.build(entries, opts)
         if sec.group == grp[1] then
           if first then add(grp[2], { kind = "group" }, { { 0, #grp[2], "PurrTreeGroup" } }); first = false end
           local mark = ({ viewed = "✓", changed = "~" })[se.viewed] or " "
+          if opts.current_section == k then mark = "▸" end
           local title = (sec.n and (sec.n .. ". ") or "") .. sec.title
           local text = mark .. " " .. title
           local spans = { { #mark + 1, #text, se.viewed == "viewed" and "PurrTreeDim" or "PurrTreeSection" } }
-          if se.viewed then table.insert(spans, { 0, #mark, se.viewed == "viewed" and "PurrTreeViewed" or "PurrTreeChanged" }) end
+          if opts.current_section == k then
+            table.insert(spans, { 0, #mark, "PurrTreeCurrent" })
+          elseif se.viewed then
+            table.insert(spans, { 0, #mark, se.viewed == "viewed" and "PurrTreeViewed" or "PurrTreeChanged" })
+          end
           if sec.tier and sec.tier ~= "read" then
             text = text .. " · " .. sec.tier
             table.insert(spans, { #text - #sec.tier, #text, "PurrTreeDim" })
@@ -200,6 +243,8 @@ local function set_hl()
   set("PurrTreeStatusM", "Changed")
   set("PurrTreeStatusR", "Changed")
   set("PurrTreeStatusD", "Removed")
+  set("PurrTreeTarget", "Title")
+  set("PurrTreeCurrent", "DiagnosticInfo")
   set("PurrTreeViewed", "DiagnosticOk")
   set("PurrTreeChanged", "DiagnosticWarn")
   set("PurrTreeCount", "DiagnosticInfo")
@@ -213,9 +258,14 @@ function M.render(st)
   local tr = st.tree
   if not (tr and tr.buf and vim.api.nvim_buf_is_valid(tr.buf)) then return end
   set_hl()
-  local t = M.build(st.model.files, { collapsed = tr.collapsed, counts = tr.counts, guide = st.session.guide,
-    sections = tr.sections })
+  local ov = require("purr.overlay")
+  local step = tr.sections and ov.current_step()
+  local sess = st.session
+  local t = M.build(st.model.files, { collapsed = tr.collapsed, counts = tr.counts, guide = sess.guide,
+    sections = tr.sections, current = ov.state and ov.state.current, current_section = step and step.section,
+    header = { target = sess.target, findings = tr.findings or 0, comments = tr.open_comments or 0, note = tr.note } })
   tr.layout = t
+  tr.shown = { ov.state and ov.state.current, step and step.section }
   vim.bo[tr.buf].modifiable = true
   vim.api.nvim_buf_set_lines(tr.buf, 0, -1, false, t.lines)
   vim.bo[tr.buf].modifiable = false

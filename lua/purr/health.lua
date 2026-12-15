@@ -39,9 +39,9 @@ function M.check()
     end
   end
   if exe(config.claude) then
-    h.ok(("%s found (chats: :Purr ask)"):format(config.claude))
+    h.ok(("%s found (chats: :Purr ask; guides: :Purr guide)"):format(config.claude))
   else
-    h.warn(("%s not found: chats (:Purr ask) are unavailable"):format(config.claude),
+    h.warn(("%s not found: chats (:Purr ask) and guides (:Purr guide) are unavailable"):format(config.claude),
       { "Install Claude Code and log in, or set `claude` in setup() to its path" })
   end
   if exe("purr") then

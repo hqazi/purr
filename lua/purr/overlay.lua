@@ -296,7 +296,7 @@ function M.mark(buf)
     -- the diff hidden: only where lines changed
     local ch = M.change_marks(f, side, n)
     for row, group in pairs(ch.tint) do
-      if row <= n - 1 then set(row, { line_hl_group = group, priority = 10 }) end
+      if row <= n - 1 then set(row, { line_hl_group = group, number_hl_group = group .. "Nr", priority = 10 }) end
     end
     for row in pairs(ch.deleted) do set(row, { sign_text = "▁", sign_hl_group = "PurrDeletedSign", priority = 10 }) end
     return M.pad()
@@ -305,7 +305,7 @@ function M.mark(buf)
   local marks = file_marks(f, side, n)
   local rows = place_comments(st, f, side, marks, n)
   for row, group in pairs(marks.tint) do
-    if row <= n - 1 then set(row, { line_hl_group = group, priority = 10 }) end
+    if row <= n - 1 then set(row, { line_hl_group = group, number_hl_group = group .. "Nr", priority = 10 }) end
   end
   local width, ts = math.max(vim.o.columns, 80), vim.bo[buf].tabstop
   local bw = box_width(buf)
@@ -901,25 +901,105 @@ M.key_actions = {
   prev_hunk = function() M.step_hunk(-1) end,
   next_comment = function() M.step_comment(1) end,
   prev_comment = function() M.step_comment(-1) end,
+  help = function() M.help() end,
 }
+
+--- Every file key in the order the help shows it, with what it does.
+M.key_desc = {
+  { "next_hunk", "next change, on into the next file or section" },
+  { "prev_hunk", "previous change" },
+  { "next_comment", "next comment or finding" },
+  { "prev_comment", "previous comment or finding" },
+  { "viewed", "mark viewed, open the next unviewed" },
+  { "overlay", "the diff on / off" },
+  { "layout", "inline / side by side" },
+  { "comment", "comment on the line or selection" },
+  { "comment_file", "comment on the file" },
+  { "collapse", "collapse / expand the nearest box" },
+  { "collapse_all", "collapse / expand every box" },
+  { "ask", "ask Claude about the line or selection" },
+  { "ask_strong", "ask the stronger model" },
+  { "overview", "the overview / back to the review" },
+  { "panel", "show / hide the panel" },
+  { "help", "this list" },
+}
+
+--- The lines of the `g?` float (pure): `keys` are the resolved file keys (init.resolve_keys), `chat` the
+--- chat keys (config.keys). A key that is off is left out.
+function M.help_lines(keys, chat)
+  local rows = {}
+  local function add(title, list)
+    local kept = vim.tbl_filter(function(r) return r[1] and r[1] ~= "" end, list)
+    if #kept == 0 then return end
+    table.insert(rows, { title })
+    for _, r in ipairs(kept) do table.insert(rows, r) end
+    table.insert(rows, {})
+  end
+  local file = {}
+  for _, d in ipairs(M.key_desc) do table.insert(file, { keys[d[1]], d[2] }) end
+  add("On changed files", file)
+  add("In the panel", { { "<Tab>", "next view" }, { "<CR>", "open" }, { "q", "hide" }, { "R", "refresh" },
+    { keys.help, "this list" } })
+  add("In the chat", { { chat and chat.cancel, "stop the answer (either window)" },
+    { chat and chat.history, "every chat so far" }, { "<CR>", "send, in the input (<CR> in insert is a newline)" },
+    { "<C-s>", "send, from insert or normal mode" }, { "<CR>", "open the file:line, in the transcript" } })
+  local width = 0
+  for _, r in ipairs(rows) do if r[2] then width = math.max(width, #r[1]) end end
+  local lines = {}
+  for _, r in ipairs(rows) do
+    table.insert(lines, r[2] and ("  %-" .. width .. "s  %s"):format(r[1], r[2]) or (r[1] or ""))
+  end
+  if lines[#lines] == "" then table.remove(lines) end
+  return lines
+end
+
+--- `g?`: a float with every purr key, closed with q or <Esc>. Returns its window.
+function M.help()
+  local lines = M.help_lines(purr().resolve_keys(purr().config), purr().config.keys)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].modifiable, vim.bo[buf].bufhidden = false, "wipe"
+  local width = 20
+  for _, l in ipairs(lines) do width = math.max(width, vim.fn.strdisplaywidth(l) + 2) end
+  width = math.min(width, vim.o.columns - 4)
+  local height = math.min(#lines, math.max(vim.o.lines - 6, 3))
+  local win = vim.api.nvim_open_win(buf, true, { relative = "editor", style = "minimal", border = "rounded",
+    title = " purr keys ", width = width, height = height, row = math.max((vim.o.lines - height) / 2 - 1, 0),
+    col = math.max((vim.o.columns - width) / 2, 0) })
+  for _, k in ipairs({ "q", "<Esc>" }) do
+    vim.keymap.set("n", k, function() pcall(vim.api.nvim_win_close, win, true) end, { buffer = buf, nowait = true })
+  end
+  return win
+end
 
 --- Buffer-local mappings the file keys replaced, by buffer: restored when
 --- the keys go (a filetype's own `]]`, say).
 local shadowed = {}
+--- The { mode, lhs } mapped on each buffer, so they go even when the config changed since.
+local mapped = {}
+
+--- Group "purr" for the prefix on `buf` in which-key, when it is installed.
+local function which_key(buf, prefix)
+  if prefix == "" then return end
+  local ok, wk = pcall(require, "which-key")
+  if ok and type(wk) == "table" and wk.add then pcall(wk.add, { { prefix, group = "purr", buffer = buf } }) end
+end
 
 --- Set the file keys on `buf` (once).
 function M.map_keys(buf)
   if vim.b[buf].purr_keys then return end
   vim.b[buf].purr_keys = true
-  shadowed[buf] = {}
-  local fk = purr().config.file_keys
+  shadowed[buf], mapped[buf] = {}, {}
+  local fk = purr().resolve_keys(purr().config)
   local function map(mode, lhs, fn, desc)
     if not lhs or lhs == "" then return end
     local old = vim.api.nvim_buf_call(buf, function() return vim.fn.maparg(lhs, mode, false, true) end)
     if old.buffer == 1 then table.insert(shadowed[buf], { mode = mode, map = old }) end
     vim.keymap.set(mode, lhs, fn, { buffer = buf, desc = "purr: " .. desc })
+    table.insert(mapped[buf], { mode, lhs })
   end
-  for action, fn in pairs(M.key_actions) do map("n", fk[action], fn, action:gsub("_", " ")) end
+  which_key(buf, purr().config.prefix or "")
+  for _, d in ipairs(M.key_desc) do map("n", fk[d[1]], M.key_actions[d[1]], (d[1]:gsub("_", " "))) end
   map("x", fk.comment, function()
     local a, b = vim.fn.line("v"), vim.fn.line(".")
     vim.cmd("normal! \27")
@@ -941,10 +1021,8 @@ end
 
 local function unmap_keys(buf)
   if not vim.b[buf].purr_keys then return end
-  local fk = purr().config.file_keys
-  for action in pairs(M.key_actions) do pcall(vim.keymap.del, "n", fk[action], { buffer = buf }) end
-  for _, k in ipairs({ fk.comment, fk.ask, fk.ask_strong }) do pcall(vim.keymap.del, "x", k, { buffer = buf }) end
-  pcall(vim.keymap.del, "n", "<CR>", { buffer = buf })
+  for _, m in ipairs(mapped[buf] or {}) do pcall(vim.keymap.del, m[1], m[2], { buffer = buf }) end
+  mapped[buf] = nil
   for _, x in ipairs(shadowed[buf] or {}) do
     vim.api.nvim_buf_call(buf, function() pcall(vim.fn.mapset, x.mode, false, x.map) end)
   end
@@ -1006,28 +1084,43 @@ end
 
 -- Highlights ---------------------------------------------------------------------
 
---- Mix RGB colour `a` into `b`: `alpha` of `a`, the rest `b`.
-function M.blend(a, b, alpha)
-  local out = 0
-  for _, shift in ipairs({ 65536, 256, 1 }) do
-    local ca, cb = math.floor(a / shift) % 256, math.floor(b / shift) % 256
-    out = out + math.floor(ca * alpha + cb * (1 - alpha) + 0.5) * shift
+local hl = require("purr.hl")
+
+M.blend = hl.blend
+
+--- The backgrounds of the diff tints from the theme's own colours:
+--- `colors` = { normal = Normal's bg, add / del / change = the colour of an
+--- added / removed / changed line, termguicolors = bool }. A colour that is
+--- nil leaves its groups out (they link to the Diff* groups); without
+--- 'termguicolors' there is nothing to mix.
+function M.tint_spec(colors)
+  if not colors.termguicolors then return {} end
+  local function mix(c, alpha)
+    return c and M.blend(c, colors.normal, alpha) or nil
   end
+  local out = {}
+  local function put(name, c, alpha) out[name] = mix(c, alpha) end
+  put("PurrAdded", colors.add, 0.18)
+  put("PurrAddedText", colors.add, 0.35)
+  put("PurrAddedNr", colors.add, 0.30)
+  put("PurrRemoved", colors.del, 0.18)
+  put("PurrRemovedText", colors.del, 0.35)
+  put("PurrRemovedNr", colors.del, 0.30)
+  put("PurrChanged", colors.change, 0.18)
+  put("PurrChangedNr", colors.change, 0.30)
   return out
 end
 
-local function hl(name) return vim.api.nvim_get_hl(0, { name = name, link = false }) end
-
---- A background of `group`'s colour mixed into Normal's,
---- or nil without 'termguicolors' or colours to mix.
-local function tint(group, alpha, use_fg)
-  local d = hl(group)
-  local c = use_fg and d.fg or (d.bg or d.fg)
-  local normal = hl("Normal").bg
-  if not (vim.o.termguicolors and c) then return nil end
-  -- a foreground colour is bright: use less of it
-  if not d.bg or use_fg then alpha = alpha / 2.5 end
-  return normal and M.blend(c, normal, alpha) or c
+--- The theme colours `tint_spec` mixes: foregrounds that every theme defines
+--- strongly, then the Diff groups, then the diagnostic colours.
+function M.theme_colors()
+  return {
+    normal = hl.normal_bg(),
+    termguicolors = vim.o.termguicolors,
+    add = hl.first("fg", { "Added", "DiffAdd" }) or hl.first("bg", { "DiffAdd" }) or hl.first("fg", { "DiagnosticOk" }),
+    del = hl.first("fg", { "Removed", "DiffDelete" }) or hl.first("bg", { "DiffDelete" }) or hl.first("fg", { "DiagnosticError" }),
+    change = hl.first("fg", { "Changed", "DiffChange" }) or hl.first("bg", { "DiffChange" }) or hl.first("fg", { "DiagnosticWarn" }),
+  }
 end
 
 function M.set_highlights()
@@ -1036,18 +1129,19 @@ function M.set_highlights()
     spec.default = true
     vim.api.nvim_set_hl(0, name, spec)
   end
-  local add, del = tint("DiffAdd", 0.3), tint("DiffDelete", 0.3)
-  local add_text, del_text = tint("DiffAdd", 0.6), tint("DiffDelete", 0.6)
-  set("PurrAdded", { bg = add }, "DiffAdd")
-  -- changed lines (the diff hidden): an orange from the warning colour
-  set("PurrChanged", { bg = tint("DiagnosticWarn", 0.4, true) }, "DiffChange")
-  local sign = hl("DiagnosticError").fg
-  set("PurrDeletedSign", { fg = sign }, "DiffDelete")
-  set("PurrRemoved", { bg = del }, "DiffDelete")
-  set("PurrAddedText", { bg = add_text }, "DiffText")
-  set("PurrRemovedText", { bg = del_text }, "DiffText")
-  local fill = tint("Normal", 0.1, true)
-  set("PurrFiller", fill and { fg = hl("NonText").fg, bg = fill } or {}, "NonText")
+  local t = M.tint_spec(M.theme_colors())
+  set("PurrAdded", { bg = t.PurrAdded }, "DiffAdd")
+  set("PurrChanged", { bg = t.PurrChanged }, "DiffChange")
+  set("PurrDeletedSign", { fg = hl.get("DiagnosticError").fg }, "DiffDelete")
+  set("PurrRemoved", { bg = t.PurrRemoved }, "DiffDelete")
+  set("PurrAddedText", { bg = t.PurrAddedText }, "DiffText")
+  set("PurrRemovedText", { bg = t.PurrRemovedText }, "DiffText")
+  -- number column of a tinted line
+  set("PurrAddedNr", { bg = t.PurrAddedNr }, "LineNr")
+  set("PurrRemovedNr", { bg = t.PurrRemovedNr }, "LineNr")
+  set("PurrChangedNr", { bg = t.PurrChangedNr }, "LineNr")
+  local fill = hl.tint(hl.get("Normal").fg, 0.04)
+  set("PurrFiller", fill and { fg = hl.get("NonText").fg, bg = fill } or {}, "NonText")
   vim.api.nvim_set_hl(0, "PurrSectionWhy", { link = "Normal", default = true })
   vim.api.nvim_set_hl(0, "PurrSectionCheck", { link = "DiagnosticInfo", default = true })
 end

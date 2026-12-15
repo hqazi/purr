@@ -11,14 +11,17 @@ M.defaults = {
   -- virtual lines) or "side_by_side" (the base version in a window on the
   -- left). :Purr layout switches during a session.
   layout = "inline",
+  -- The start of most file_keys. One setting to move them all, e.g. "," or "<leader>r".
+  prefix = "<localleader>",
   -- Keys on buffers of changed files while a session is active (buffer-local:
-  -- they shadow your own mappings there until :Purr close).
+  -- they shadow your own mappings there until :Purr close). A bare key
+  -- ("v") is put after `prefix`; one that starts with `<`, `]` or `[`, or is
+  -- longer than one key, is used as it is. "" turns one off. See M.resolve_keys.
   file_keys = {
     next_hunk = "]]", prev_hunk = "[[", next_comment = "]n", prev_comment = "[n",
-    viewed = "<localleader>v", overlay = "<localleader>d",
-    layout = "<localleader>s", comment = "<localleader>c", comment_file = "<localleader>C",
-    ask = "<localleader>a", ask_strong = "<localleader>A", overview = "<localleader>o",
-    panel = "<localleader><Tab>", collapse = "<localleader>h", collapse_all = "<localleader>H",
+    viewed = "v", overlay = "d", layout = "s", comment = "c", comment_file = "C",
+    ask = "a", ask_strong = "A", overview = "o", panel = "<Tab>", collapse = "h", collapse_all = "H",
+    help = "g?",
   },
   -- Keys in the chat.
   keys = { cancel = "<C-c>", history = "H" },
@@ -31,6 +34,10 @@ M.defaults = {
   model = "sonnet",
   strong_model = "opus",
   claude = "claude",
+  -- :Purr guide: the model that writes the guide (any name `claude --model` takes).
+  guide_model = "opus",
+  -- A PR opened without a guide: "ask" offers to write one, "auto" starts :Purr guide, false does nothing.
+  guide = "ask",
 }
 M.config = vim.deepcopy(M.defaults)
 
@@ -38,7 +45,26 @@ M.config = vim.deepcopy(M.defaults)
 M.session = nil
 
 M.subcommands = { "next", "prev", "viewed", "overlay", "layout", "comment", "ask", "overview", "panel", "close",
-  "refresh", "clean", "comments", "submit", "chat", "threads", "collapse", "reviews" }
+  "refresh", "clean", "comments", "submit", "chat", "threads", "collapse", "reviews", "guide", "prs" }
+
+--- The keys of `config.file_keys` as mapped (pure): bare ones after `config.prefix`, "" for one that is
+--- off. A value is a full key when it starts with `<`, `]` or `[` or is longer than one key, so
+--- "<localleader>v", "]]" and "gd" are used as written. The exception is a value equal to the action's
+--- default (the panel's "<Tab>"): that one stays after the prefix, so a bare <Tab> is never mapped.
+function M.resolve_keys(config)
+  local prefix = config.prefix or ""
+  local out = {}
+  for action, key in pairs(config.file_keys or {}) do
+    if not key or key == "" then
+      out[action] = ""
+    else
+      local full = key:match("^[<%[%]]") or vim.fn.strchars(key) > 1
+      if key == M.defaults.file_keys[action] and key:match("^<") then full = false end
+      out[action] = full and key or prefix .. key
+    end
+  end
+  return out
+end
 
 function M.setup(opts)
   M.config = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts or {})
@@ -133,7 +159,46 @@ function M.open(words, cwd)
   require("purr.panel").open(s, "files")
   if s.sections then ov.open_step(1) else ov.open_file(ov.order(s)[1]) end
   if s.target.kind == "pr" then require("purr.overview").show() end
+  M.offer_guide(s)
   return s
+end
+
+--- The PRs whose guide was already offered this Neovim session, by key.
+local offered = {}
+
+--- A PR opened without a guide: per `config.guide`, offer once to write one ("ask") or write it ("auto").
+function M.offer_guide(s)
+  local mode = M.config.guide
+  if not mode or s.target.kind ~= "pr" or offered[s.target.key] then return end
+  local gen = require("purr.guidegen")
+  if vim.fn.filereadable(gen.path(s)) == 1 then return end
+  offered[s.target.key] = true
+  vim.schedule(function()
+    if M.session ~= s then return end
+    if mode == "auto" then return gen.start() end
+    vim.ui.select({ "Write a guide", "Not now" }, { prompt = "purr: no guide for this PR" }, function(choice)
+      if choice == "Write a guide" and M.session == s then gen.start() end
+    end)
+  end)
+end
+
+--- :Purr prs: pick one of your open PRs, or one that waits for your review, and open it.
+function M.prs()
+  local top = git.toplevel(vim.fn.getcwd())
+  if not top then return notify("not in a git checkout", vim.log.levels.ERROR) end
+  local home = store.home(top)
+  local groups, err = target.pr_list(top)
+  if not groups then return notify(err, vim.log.levels.ERROR) end
+  local open = {}
+  for _, e in ipairs(store.reviews(home)) do
+    if e.target.kind == "pr" then open[e.target.number] = e.open end
+  end
+  local rows = target.pr_rows(groups, { open = open })
+  if #rows == 0 then return notify("no open PRs for you here") end
+  vim.ui.select(rows, { prompt = "purr PRs (review requested first)", format_item = function(r) return r.text end },
+    function(row)
+      if row then M.open({ tostring(row.number) }) end
+    end)
 end
 
 --- Say what is wrong with the guide, if anything.
@@ -191,6 +256,7 @@ end
 function M.close()
   local tab = M.session and M.session.tab
   require("purr.ask").stop()
+  require("purr.guidegen").stop()
   require("purr.overlay").stop()
   require("purr.panel").close()
   M.session = nil
@@ -239,8 +305,9 @@ function M.remove(home, key)
   return store.clean(home, key)
 end
 
---- :Purr reviews: pick a review in `.purr/` to open or remove.
-function M.reviews()
+--- :Purr reviews: pick a review in `.purr/` and open it; `:Purr reviews!` (`remove`) removes the one you pick
+--- instead, after a confirm.
+function M.reviews(remove)
   local home
   if M.session then
     home = M.session.home
@@ -251,19 +318,15 @@ function M.reviews()
   end
   local list = store.reviews(home)
   if #list == 0 then return notify("no reviews in " .. store.root(home)) end
-  vim.ui.select(list, { prompt = "purr reviews", format_item = store.label }, function(e)
-    if not e then return end
-    vim.ui.select({ "Open", "Remove" }, { prompt = store.label(e) }, function(action)
-      if action == "Open" then
-        M.open(target.words(e.target), home)
-      elseif action == "Remove" then
-        if vim.fn.confirm(("Remove the review %s (comments, chats%s)?"):format(e.key,
-          e.worktree and ", worktree" or ""), "&Yes\n&No", 2) ~= 1 then return end
-        M.remove(home, e.key)
-        M.notify("removed " .. e.key)
-      end
+  vim.ui.select(list, { prompt = remove and "purr reviews: remove" or "purr reviews", format_item = store.label },
+    function(e)
+      if not e then return end
+      if not remove then return M.open(target.words(e.target), home) end
+      if vim.fn.confirm(("Remove the review %s (comments, chats%s)?"):format(e.key,
+        e.worktree and ", worktree" or ""), "&Yes\n&No", 2) ~= 1 then return end
+      M.remove(home, e.key)
+      M.notify("removed " .. e.key)
     end)
-  end)
 end
 
 --- :Purr comments: the open comments in the quickfix list.
@@ -278,7 +341,7 @@ function M.comments()
 end
 
 local needs_session = { next = true, prev = true, viewed = true, overlay = true, comment = true, layout = true,
-  panel = true, overview = true, ask = true, chat = true, threads = true, collapse = true }
+  panel = true, overview = true, ask = true, chat = true, threads = true, collapse = true, guide = true }
 
 --- :Purr dispatch on its words; `o` = the user command's opts (range, bang).
 function M.command(words, o)
@@ -301,7 +364,9 @@ function M.command(words, o)
   elseif sub == "comments" then
     return M.comments()
   elseif sub == "reviews" then
-    return M.reviews()
+    return M.reviews(o.bang)
+  elseif sub == "prs" then
+    return M.prs()
   elseif sub == "submit" then
     return require("purr.submit").open()
   elseif sub == "next" or sub == "prev" then
@@ -328,6 +393,8 @@ function M.command(words, o)
     return require("purr.ask").list()
   elseif sub == "collapse" then
     return ov.collapse(o.bang)
+  elseif sub == "guide" then
+    return require("purr.guidegen").start(words[2])
   elseif vim.tbl_contains(M.subcommands, sub) then
     return notify(":Purr " .. sub .. " is not built yet", vim.log.levels.WARN)
   end
@@ -335,11 +402,12 @@ function M.command(words, o)
 end
 
 --- Completion: subcommands, --base, local branches; panel views after
---- `panel`, layouts after `layout`.
+--- `panel`, layouts after `layout`, models after `guide`.
 function M.complete(lead, line)
   local function starting(items) return vim.tbl_filter(function(i) return i:find(lead, 1, true) == 1 end, items) end
   if line and line:match("Purr!?%s+panel%s+%S*$") then return starting(require("purr.panel").views) end
   if line and line:match("Purr!?%s+layout%s+%S*$") then return starting(require("purr.overlay").layouts) end
+  if line and line:match("Purr!?%s+guide%s+%S*$") then return starting(require("purr.guidegen").MODELS) end
   local items = vim.list_extend({ "--base" }, M.subcommands)
   local out = git.run({ "for-each-ref", "--format=%(refname:short)", "refs/heads" }, vim.fn.getcwd())
   for b in (out or ""):gmatch("[^\n]+") do table.insert(items, b) end

@@ -15,6 +15,7 @@ local function purr() return require("purr") end
 local function ov() return require("purr.overlay") end
 
 local function set_hl()
+  vim.api.nvim_set_hl(0, "PurrPanelNormal", { link = "NormalFloat", default = true })
   vim.api.nvim_set_hl(0, "PurrPanelCurrent", { link = "Visual", default = true })
   vim.api.nvim_set_hl(0, "PurrPanelTab", { link = "StatusLineNC", default = true })
   vim.api.nvim_set_hl(0, "PurrPanelTabActive", { link = "TabLineSel", default = true })
@@ -27,17 +28,71 @@ function M.win()
   if p and p.win and vim.api.nvim_win_is_valid(p.win) then return p.win end
 end
 
-function M.is_panel(w)
-  return M.state ~= nil and w == M.win()
+--- The chat's input window under the panel, when it is open.
+function M.input()
+  local p = M.state
+  if p and p.input and vim.api.nvim_win_is_valid(p.input) then return p.input end
 end
 
---- The statusline: the three views, the shown one highlighted.
+--- Whether `w` is the panel or its input window (never a code window).
+function M.is_panel(w)
+  return M.state ~= nil and w ~= nil and (w == M.win() or w == M.input())
+end
+
+M.INPUT_MIN, M.INPUT_MAX = 3, 10
+
+--- Fit the input window's height to its text: INPUT_MIN to INPUT_MAX rows.
+function M.fit_input()
+  local w = M.input()
+  if not w then return end
+  local ok, h = pcall(vim.api.nvim_win_text_height, w, {})
+  local rows = ok and h.all or vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(w))
+  vim.api.nvim_win_set_height(w, math.max(M.INPUT_MIN, math.min(M.INPUT_MAX, rows)))
+end
+
+local input_opts = {
+  number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", list = false, spell = false,
+  cursorline = false, winfixwidth = true, winfixheight = true, statuscolumn = " ", fillchars = "eob: ",
+  wrap = true, linebreak = true, breakindent = true, conceallevel = 0, statusline = " ",
+}
+
+--- Open (`show`) or close the chat's input window: a split under the panel
+--- window with ask.lua's input buffer. Closing it while it has the focus
+--- moves the focus to the panel.
+function M.input_win(show)
+  local p = M.state
+  local w = M.input()
+  if not show then
+    if not w then return end
+    if vim.api.nvim_get_current_win() == w and M.win() then vim.api.nvim_set_current_win(M.win()) end
+    if #vim.api.nvim_tabpage_list_wins(vim.api.nvim_win_get_tabpage(w)) > 1 then pcall(vim.api.nvim_win_close, w, true) end
+    p.input = nil
+    return
+  end
+  local pw = M.win()
+  if not pw then return end
+  local ask = require("purr.ask")
+  if not w then
+    w = vim.api.nvim_open_win(ask.input_buf(), false, { split = "below", win = pw, height = M.INPUT_MIN })
+    p.input = w
+    vim.w[w].purr_input = true
+    for k, v in pairs(input_opts) do vim.api.nvim_set_option_value(k, v, { scope = "local", win = w }) end
+  end
+  ask.update_input()
+  M.fit_input()
+  return w
+end
+
+--- The statusline: the three views, the shown one highlighted, then the
+--- progress of a guide being written (:Purr guide), if any.
 function M.statusline()
   local p = M.state
   local out = {}
   for _, v in ipairs(M.views) do
     table.insert(out, ("%%#%s# %s %%*"):format(p and p.view == v and "PurrPanelTabActive" or "PurrPanelTab", v))
   end
+  local guide = require("purr.guidegen").status()
+  if guide then table.insert(out, ("%%#PurrPanelDim# %s%%*"):format((guide:gsub("%%", "%%%%")))) end
   return table.concat(out, " ")
 end
 
@@ -47,6 +102,9 @@ local win_opts = {
   -- long lines wrap (the panel is narrow), continuation lines indented under their text
   wrap = true, linebreak = true, breakindent = true, breakindentopt = "shift:2", conceallevel = 0,
   statusline = "%!v:lua.require'purr.panel'.statusline()",
+  -- a sidebar next to the code
+  winhighlight = "Normal:PurrPanelNormal",
+  winbar = "", -- the chat sets its thread's title here
 }
 
 local function set_win_opts(w, view)
@@ -84,6 +142,14 @@ local function comment_enter()
   ov().open_file(cv.file, line, true)
 end
 
+--- `g?` (file_keys.help) on a panel buffer: the list of purr's keys.
+function M.map_help(buf)
+  local lhs = purr().resolve_keys(purr().config).help
+  if lhs ~= "" then
+    vim.keymap.set("n", lhs, function() ov().help() end, { buffer = buf, nowait = true, desc = "purr: the keys" })
+  end
+end
+
 local function new_buf(view)
   local s = M.state.pst.session
   local buf = vim.api.nvim_create_buf(false, true)
@@ -93,6 +159,7 @@ local function new_buf(view)
   map("R", function() purr().command({ "refresh" }) end, "refresh")
   if view == "overview" then require("purr.overview").map_keys(buf); return buf end
   map("<Tab>", M.cycle, "next panel view")
+  M.map_help(buf)
   map("q", M.hide, "hide the panel")
   if view == "files" then map("<CR>", select, "open the file") end
   if view == "comments" then map("<CR>", comment_enter, "go to the comment") end
@@ -103,7 +170,7 @@ end
 --- The chat view before the first chat: what it is and the keys that start
 --- one. Returns lines, { { line, start, end, group } }.
 function M.chat_lines()
-  local fk = purr().config.file_keys
+  local fk = purr().resolve_keys(purr().config)
   local lines = { "Chat with Claude", "",
     "  Ask about a line or a selection. The", "  answer streams here; follow-ups keep", "  the context.", "" }
   local hls = { { 0, 0, #lines[1], "PurrChatTitle" } }
@@ -125,14 +192,18 @@ function M.render()
   if not p then return end
   local pst, s = p.pst, p.pst.session
   pst.model, pst.review = s.model, s.review
-  local counts = {}
+  local counts, comments, findings = {}, 0, 0
   for _, c in ipairs(s.review.comments) do
+    if c.status ~= "resolved" then comments = comments + 1 end
     if c.file and c.status ~= "resolved" then counts[c.file] = (counts[c.file] or 0) + 1 end
   end
   for _, f in ipairs(s.guide and s.guide.findings or {}) do
-    if require("purr.guide").open(s.review, f) then counts[f.file] = (counts[f.file] or 0) + 1 end
+    if require("purr.guide").open(s.review, f) then
+      counts[f.file] = (counts[f.file] or 0) + 1
+      findings = findings + 1
+    end
   end
-  pst.tree.counts = counts
+  pst.tree.counts, pst.tree.findings, pst.tree.open_comments = counts, findings, comments
   pst.tree.sections = M.sections(s)
   require("purr.tree").render(pst)
   M.render_comments()
@@ -168,7 +239,7 @@ function M.render_comments()
     local head = { f.path, #o.lines == 0 and "No comments on this file yet" or ("%d open"):format(o.open), "" }
     lines, hls = vim.list_extend(head, o.lines), { { 0, 0, #f.path, "PurrPanelTitle" }, { 1, 0, #head[2], "PurrPanelDim" } }
     if #o.lines == 0 then
-      local fk = purr().config.file_keys
+      local fk = purr().resolve_keys(purr().config)
       vim.list_extend(lines, { ("  %s  comment on the line or selection"):format(fk.comment),
         ("  %s  comment on the file"):format(fk.comment_file) })
       table.insert(hls, { 3, 0, #lines[4], "PurrPanelDim" })
@@ -207,11 +278,17 @@ function M.follow()
   local st = ov().state
   if not (p and st) then return end
   if p.pst.comments.file ~= st.current then M.render_comments() end
-  local t = p.pst.tree.layout
+  local tr = p.pst.tree
+  local step = tr.layout and tr.layout.section_line and ov().current_step()
+  -- the ▸ mark moves with the current file (or section)
+  local shown = tr.shown or {}
+  if tr.layout and (shown[1] ~= st.current or shown[2] ~= (step and step.section)) then
+    require("purr.tree").render(p.pst)
+  end
+  local t = tr.layout
   vim.api.nvim_buf_clear_namespace(p.pst.tree.buf, ns, 0, -1)
   if not t then return end
   local l = st.current and t.file_line[st.current]
-  local step = t.section_line and ov().current_step()
   if step then
     l = t.section_line[step.section]
     local pl = t.part_line[step.section .. ":" .. step.file]
@@ -243,7 +320,8 @@ function M.show(view)
   set_win_opts(w, view)
   vim.api.nvim_win_set_width(w, purr().config.panel_width)
   M.render()
-  if view == "chat" then require("purr.ask").on_show() end
+  -- the input sits under the chat while it shows a thread
+  M.input_win(view == "chat" and require("purr.ask").on_show())
   -- not headless: Neovim 0.12 aborts redrawing past column 80 without a UI
   if #vim.api.nvim_list_uis() > 0 then vim.cmd("redrawstatus!") end
 end
@@ -251,6 +329,7 @@ end
 function M.hide()
   local w = M.win()
   if not w then return end
+  M.input_win(false)
   if #vim.api.nvim_tabpage_list_wins(0) > 1 then
     vim.api.nvim_win_close(w, true)
   end
@@ -287,6 +366,11 @@ function M.open(s, view)
   local pst = M.state.pst
   pst.tree.buf, pst.comments.buf, pst.overview.buf, pst.chat.buf =
     new_buf("files"), new_buf("comments"), new_buf("overview"), new_buf("chat")
+  -- the panel closed by hand (:q) takes its input window with it
+  vim.api.nvim_create_autocmd("WinClosed", { group = vim.api.nvim_create_augroup("purr.panel", {}), callback = function(ev)
+    local p = M.state
+    if p and tonumber(ev.match) == p.win then vim.schedule(function() if M.state then M.input_win(false) end end) end
+  end })
   M.show(view)
 end
 
@@ -294,6 +378,7 @@ function M.close()
   local p = M.state
   if not p then return end
   M.hide()
+  pcall(vim.api.nvim_del_augroup_by_name, "purr.panel")
   require("purr.overview").close()
   M.state = nil
   for _, k in ipairs({ "tree", "comments", "overview", "chat" }) do

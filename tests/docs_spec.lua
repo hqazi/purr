@@ -8,12 +8,14 @@ local function read(p) return table.concat(vim.fn.readfile(root .. "/" .. p), "\
 local cli = read("lua/purr/cli.lua")
 local cli_cmds = {}
 for c in cli:gmatch("function commands%.(%w+)") do cli_cmds[c] = true end
+-- commands the bash wrapper handles itself (a `case` arm in bin/purr)
+for c in read("bin/purr"):gmatch("\n  (%l+)%)\n") do cli_cmds[c] = true end
 local subs = {}
 for _, s in ipairs(purr.subcommands) do subs[s] = true end
 
 local function key_values()
   local out = {}
-  for _, t in ipairs({ purr.defaults.keys, purr.defaults.file_keys }) do
+  for _, t in ipairs({ purr.defaults.keys, purr.resolve_keys(purr.defaults) }) do
     for _, v in pairs(t) do table.insert(out, v) end
   end
   return out
@@ -36,13 +38,20 @@ describe("skills", function()
       end
     end)
   end
-  it("purr-guide: the example guide.json is valid, sections ordered by risk, numbered by flow", function()
-    local text = read("skills/purr-guide/SKILL.md")
+  it("purr-guide: guide.md's example guide.json is valid, sections ordered by risk, numbered by flow", function()
+    local text = read("skills/purr-guide/guide.md")
     local json = text:match("```json\n(.-)\n```")
     local g = vim.json.decode(json)
     assert.equal({ errors = {}, warnings = {} }, guide.validate(g))
     assert.equal({ 2, 1, 3, 4 }, vim.tbl_map(function(s) return s.n end, g.sections))
     assert.truthy(text:find("routes → handlers → logic → data", 1, true))
+    -- :Purr guide sends guide.md to an agent without a shell: no commands in it
+    assert.falsy(text:find("`purr %l") or text:find("`git ") or text:find("`gh "))
+  end)
+  it("purr-guide: SKILL.md runs the commands and points to guide.md", function()
+    local text = read("skills/purr-guide/SKILL.md")
+    assert.truthy(text:find("(guide.md)", 1, true))
+    assert.falsy(text:find("```json", 1, true), "the JSON shape lives in guide.md only")
     for _, c in ipairs({ "purr dir", "purr validate", "git diff", "gh pr diff", "gh pr view", "git log" }) do
       assert.truthy(text:find(c, 1, true), c)
     end
