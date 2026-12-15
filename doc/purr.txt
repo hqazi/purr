@@ -261,13 +261,16 @@ format is in `docs/agents.md` in the purr repository; check a guide with
 `claude --model` takes), else `guide_model`. Like a chat it may only read
 and search files; purr gives it the target, the files changed and the whole
 diff (`.purr/<key>/diff.patch`), so it needs no git, gh or shell. Keep
-reviewing meanwhile: the panel's status line shows a spinner and what it
-reads. The answer is validated like any guide; with errors purr asks once
+reviewing meanwhile: a progress window opens on the right (under the panel
+when it shows) with a spinner, the model, the time so far and a log of each
+file read, each search, what Claude says between steps and the outcome. `q`
+in it hides it, and the guide keeps going. The panel's status line shows the
+current step too. The answer is validated like any guide; with errors purr asks once
 for a fix (`--resume`), and an answer that still fails is kept in
 `.purr/<key>/guide.rejected.json`. A valid guide is written to `guide.json`
 and the panel and boxes redraw where you are. An existing guide is replaced
-only after a confirm. :Purr guide while one runs shows its model, what it
-is doing and for how long, and offers to stop it; :Purr close stops it.
+only after a confirm. :Purr guide while one runs shows the progress window;
+when it already shows, it offers to stop the guide. :Purr close stops it.
 `require("purr.guidegen").status()` returns the progress text (nil when no
 guide runs) for your own statusline, e.g. in the overview tab, which has no
 panel. A PR opened without a guide offers one item per model (opus, sonnet,

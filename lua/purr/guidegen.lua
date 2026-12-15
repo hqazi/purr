@@ -169,6 +169,7 @@ local function spin()
     end
     M.run.frame = (M.run.frame or 0) + 1
     redraw()
+    M.draw(true)
   end))
 end
 
@@ -179,6 +180,7 @@ function M.stop()
   r.cancelled = true
   M.run = nil
   pcall(function() r.proc:kill("sigterm") end)
+  M.done(r, "stopped", "stopped")
   redraw()
   return true
 end
@@ -195,8 +197,9 @@ local function land(r, text, g)
   vim.fn.delete(M.path(s, "guide.rejected.json"))
   -- refresh() keeps every window on its buffer and line: only the panel and the boxes change
   purr().refresh()
-  notify(("guide ready: %s%s\n%s"):format(M.counts(g), r.usage and (" · " .. ask().usage_text(r.usage)) or "",
-    M.first_sentence(g.summary)))
+  local done = ("guide ready: %s%s"):format(M.counts(g), r.usage and (" · " .. ask().usage_text(r.usage)) or "")
+  M.done(r, "ready", done)
+  notify(done .. "\n" .. M.first_sentence(g.summary))
 end
 
 --- The answer of attempt `r.attempt` is in: check it, then land it, ask
@@ -212,11 +215,13 @@ local function judge(r, answer)
   end
   if g then return land(r, text, g) end
   if r.attempt == 1 and r.session_id then
+    M.log(r, ("%d error%s, asking for a fix: %s"):format(#res.errors, #res.errors == 1 and "" or "s", res.errors[1]))
     notify(("guide: the answer has %d error%s, asking for a fix: %s"):format(#res.errors,
       #res.errors == 1 and "" or "s", res.errors[1]), vim.log.levels.WARN)
     return M.attempt(r, M.retry_prompt(res.errors))
   end
   write(M.path(s, "guide.rejected.json"), text or answer or "")
+  M.done(r, "rejected", ("rejected (kept in guide.rejected.json): %s"):format(res.errors[1]))
   notify(("guide rejected (kept in %s): %s"):format(M.path(s, "guide.rejected.json"), res.errors[1]),
     vim.log.levels.ERROR)
 end
@@ -226,6 +231,7 @@ function M.attempt(r, input)
   local s, cfg = r.session, purr().config
   r.attempt = (r.attempt or 0) + 1
   r.status = r.attempt == 1 and "starting" or "fixing"
+  r.json, r.said = false, nil
   local parser, stderr, text = ask().parser(), {}, {}
   local result
   local root = vim.fn.resolve(s.top)
@@ -235,9 +241,22 @@ function M.attempt(r, input)
         r.session_id = r.session_id or ev.id
       elseif ev.kind == "text" then
         table.insert(text, ev.text)
-        r.status = "writing"
+        if not r.json then
+          r.status = "writing"
+          -- a new text block starts with a blank line: the last one is complete
+          if ev.text:sub(1, 2) == "\n\n" then M.flush(r) end
+          r.said = (r.said or "") .. ev.text
+          local before = r.said:match("^(.-)```json")
+          if before then
+            r.said, r.json, r.status = before, true, "writing the guide"
+            M.flush(r)
+            M.log(r, "writing the guide JSON")
+          end
+        end
       elseif ev.kind == "tool" then
+        M.flush(r)
         r.status = ask().tool_text(ev, root)
+        M.log(r, r.status)
       elseif ev.kind == "result" then
         result = ev
       end
@@ -246,6 +265,7 @@ function M.attempt(r, input)
   local function finish(code)
     if r.cancelled or M.run ~= r then return end
     handle(parser.finish())
+    M.flush(r)
     if result then
       r.session_id = result.session_id or r.session_id
       r.usage = M.add_usage(r.usage, ask().usage(result))
@@ -256,6 +276,8 @@ function M.attempt(r, input)
     redraw()
     if not result or (result.error and vim.trim(answer) == "") then
       local err = result and result.error or vim.trim(table.concat(stderr))
+      M.done(r, "failed", ("claude %s%s"):format(result and "failed" or ("exited with code " .. tostring(code)),
+        err ~= "" and (": " .. err) or ""))
       return notify(("guide: claude %s%s"):format(result and "failed" or ("exited with code " .. tostring(code)),
         err ~= "" and (": " .. err) or ""), vim.log.levels.ERROR)
     end
@@ -271,6 +293,7 @@ function M.attempt(r, input)
   }, function(obj) vim.schedule(function() finish(obj.code) end) end)
   if not ok then
     M.run = nil
+    M.done(r, "failed", "could not start claude: " .. tostring(proc))
     return notify("guide: could not start claude: " .. tostring(proc), vim.log.levels.ERROR)
   end
   r.proc = proc
@@ -283,6 +306,7 @@ end
 function M.start(model)
   local s, cfg = purr().session, purr().config
   if not s then return notify("no review open: :Purr [target]", vim.log.levels.WARN) end
+  if M.run and not M.progress_win() then return M.show_progress() end
   if M.run then
     local r = M.run
     local mins = math.floor((vim.uv.now() - (r.started or vim.uv.now())) / 60000)
@@ -310,9 +334,135 @@ function M.start(model)
   local input = M.prompt({ target = s.target, files = s.files, diff_path = ask().diff_path(s),
     instructions = instructions, model = model })
   M.last_input = input
-  local r = { session = s, model = model, started = vim.uv.now() }
-  if M.attempt(r, input) then notify(("writing the guide with %s in the background"):format(model)) end
+  local r = { session = s, model = model, started = vim.uv.now(), log = {} }
+  M.last = r
+  M.log(r, ("started with %s"):format(model))
+  if M.attempt(r, input) then
+    notify(("writing the guide with %s in the background; q hides its progress, :Purr guide shows it"):format(model))
+    M.show_progress()
+  end
   return r
+end
+
+-- The progress window --------------------------------------------------------------
+
+--- The latest run, running or finished, that the progress window shows.
+M.last = nil
+M.progress = {}
+M.SAID_MAX = 400 -- characters of a note kept in the log
+
+--- Add a line to run `r`'s log.
+function M.log(r, text)
+  table.insert(r.log, { at = os.time(), text = text })
+  if M.last == r then M.draw() end
+end
+
+--- Log what Claude said since the last step, if anything (the guide JSON itself is not logged).
+function M.flush(r)
+  local said = vim.trim(r.said or "")
+  r.said = nil
+  if said == "" then return end
+  if #said > M.SAID_MAX then said = said:sub(1, M.SAID_MAX) .. "…" end
+  M.log(r, "› " .. said)
+end
+
+--- Run `r` ended: "ready", "rejected", "failed" or "stopped".
+function M.done(r, outcome, text)
+  r.outcome, r.ended = outcome, vim.uv.now()
+  M.log(r, text)
+end
+
+local function elapsed(r)
+  local secs = math.floor(((r.ended or vim.uv.now()) - r.started) / 1000)
+  return ("%d:%02d"):format(math.floor(secs / 60), secs % 60)
+end
+
+--- The progress window's first line for run `r`.
+function M.progress_head(r)
+  if M.run == r then return ("%s · %s · %s"):format(M.status(), r.model, elapsed(r)) end
+  return ("guide %s · %s · %s"):format(r.outcome or "", r.model, elapsed(r))
+end
+
+--- The progress window's lines: the head, then the log, a time on each entry's first line.
+function M.progress_lines(r)
+  local lines = { M.progress_head(r), "" }
+  for _, e in ipairs(r.log) do
+    for i, l in ipairs(vim.split(e.text, "\n", { plain = true })) do
+      table.insert(lines, (i == 1 and os.date("%H:%M:%S", e.at) or "        ") .. "  " .. l)
+    end
+  end
+  return lines
+end
+
+--- The progress window, when it shows in this tab page.
+function M.progress_win()
+  local w = M.progress.win
+  if w and vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_tabpage(w) == vim.api.nvim_get_current_tabpage() then
+    return w
+  end
+end
+
+--- Redraw the progress buffer (`head_only`: the first line, for the spinner); the window follows the end
+--- unless the cursor is in it.
+function M.draw(head_only)
+  local b, r = M.progress.buf, M.last
+  if not (r and b and vim.api.nvim_buf_is_valid(b)) then return end
+  vim.bo[b].modifiable = true
+  if head_only then
+    vim.api.nvim_buf_set_lines(b, 0, 1, false, { M.progress_head(r) })
+  else
+    vim.api.nvim_buf_set_lines(b, 0, -1, false, M.progress_lines(r))
+  end
+  vim.bo[b].modifiable = false
+  local w = M.progress.win
+  if not head_only and w and vim.api.nvim_win_is_valid(w) and vim.api.nvim_get_current_win() ~= w then
+    pcall(vim.api.nvim_win_set_cursor, w, { vim.api.nvim_buf_line_count(b), 0 })
+  end
+end
+
+--- Show the latest run's progress in this tab page: under the panel when it shows here, else on the right.
+function M.show_progress()
+  if not M.last then return notify("no guide written yet: :Purr guide [model]") end
+  local b = M.progress.buf
+  if not (b and vim.api.nvim_buf_is_valid(b)) then
+    b = vim.api.nvim_create_buf(false, true)
+    pcall(vim.api.nvim_buf_set_name, b, "purr: guide")
+    vim.bo[b].bufhidden, vim.bo[b].modifiable, vim.bo[b].filetype = "hide", false, "purr-guide"
+    vim.keymap.set("n", "q", M.hide_progress, { buffer = b, nowait = true, desc = "purr: hide the guide's progress" })
+    M.progress.buf = b
+  end
+  if not M.progress_win() then
+    M.hide_progress() -- shown in another tab page
+    local panel = require("purr.panel")
+    local above = panel.input() or panel.win()
+    local here = above and vim.api.nvim_win_get_tabpage(above) == vim.api.nvim_get_current_tabpage()
+    local w = vim.api.nvim_open_win(b, false, here and { split = "below", win = above, height = 12 }
+      or { split = "right", win = -1, width = purr().config.panel_width })
+    vim.wo[w].wrap, vim.wo[w].linebreak, vim.wo[w].number, vim.wo[w].relativenumber = true, true, false, false
+    vim.wo[w].signcolumn, vim.wo[w].winfixwidth = "no", true
+    M.progress.win = w
+  end
+  M.draw()
+end
+
+--- Hide the progress window (the guide keeps going).
+function M.hide_progress()
+  local w = M.progress.win
+  M.progress.win = nil
+  if w and vim.api.nvim_win_is_valid(w) then
+    local tab = vim.api.nvim_win_get_tabpage(w)
+    if #vim.api.nvim_tabpage_list_wins(tab) > 1 then pcall(vim.api.nvim_win_close, w, true) end
+  end
+end
+
+--- The review closed: stop the guide, and drop its progress window and log.
+function M.close()
+  M.stop()
+  M.hide_progress()
+  if M.progress.buf and vim.api.nvim_buf_is_valid(M.progress.buf) then
+    pcall(vim.api.nvim_buf_delete, M.progress.buf, { force = true })
+  end
+  M.progress, M.last = {}, nil
 end
 
 --- Completion for :Purr guide.
