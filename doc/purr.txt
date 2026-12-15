@@ -107,6 +107,18 @@ your own mappings of the same keys there until `:Purr close`
   <localleader>A    same, with the stronger model
   <localleader>o    the overview in its own tab, or back to the review
   <localleader><Tab> show / hide the Purr panel
+  g?                the list of these keys in a float (q or <Esc> closes it);
+                    also in the panel
+
+The bare <Tab> inside the panel and the chat cycles their views; only the
+toggle above is on the prefix.                                  *purr-prefix*
+Most keys are `prefix` and a letter. `setup({ prefix = "," })` moves them
+all (`,v`, `,c`, …); in `file_keys` a bare key (`viewed = "v"`) goes after
+the prefix, one that starts with `<`, `]` or `[`, or is longer than one key,
+is used as written (`viewed = "<localleader>v"`, `next_hunk = "]]"`). In
+LazyVim `vim.g.maplocalleader = ","` in `lua/config/options.lua` does the
+same for `<localleader>` itself. With which-key installed the prefix is the
+group "purr" on changed files.
 
 A comment on a real line anchors to the head side; on a removed (virtual)
 line to the base side. When both are possible purr asks.
@@ -189,12 +201,19 @@ flow step or a comment opens it in the review's code window; q and
 :Purr comments   The open comments in the quickfix list.
 :Purr submit     Post the review to GitHub (PR targets): edit the body,
                 <Tab> cycles Approve / Comment / Request changes.
+:Purr prs        Pick a PR with `gh pr list`: those that wait for your review
+                (`review-requested:@me`) first, then your own (`--author @me`),
+                one row each with its author, age and, when you have a review of
+                it, its open comments. Opens the chosen one like `:Purr <n>`.
+                A PR opened without a guide offers to write one (`guide` in
+                |purr-setup|).
 :Purr guide [model]                                           *:Purr-guide*
     Write the guide of the open review in the background (|purr-guide|).
 :Purr refresh    Re-diff, reload the guide and review.json.
 :Purr reviews    Pick a review in `.purr/` (title, open comments, merged or
-                closed, worktree), then Open it or Remove it: its worktree,
-                comments and chats, after a confirm.
+                closed, worktree) and open it. :Purr reviews! removes the
+                one you pick instead: its worktree, comments and chats,
+                after a confirm.
 :Purr clean      Delete `.purr/<key>/` (and its worktree) after a confirm.
 :Purr close      End the session: overlays and keys off, panel and the
                 side-by-side window closed; a worktree review's tab closed.
@@ -210,6 +229,8 @@ agent to read. The CLI (`bin/purr`, put it on PATH) runs in the checkout:
   purr comments [target] [--json]   print the open comments
   purr resolve <id> [note] [--target t]   resolve a comment with a note
   purr clean [target]               remove .purr/<key> and its worktree
+  purr open [target]                run `nvim -c "Purr [target]"`: a review
+                                    from the shell (`--print` shows it)
 
 A resolved comment shows dimmed with the agent's note under it. The skills in
 `skills/` (`purr-guide`, `purr-address`) drive this from Claude Code; any
@@ -246,11 +267,13 @@ with the `purr-guide` skill.
 >lua
   require("purr").setup({
     layout = "inline",                     -- or "side_by_side"
-    file_keys = { next = "<leader>n" },    -- rename the keys on changed files
+    prefix = "<localleader>",              -- |purr-prefix|
+    file_keys = { viewed = "v", next_hunk = "]]" }, -- rename the keys on changed files
     keys = { cancel = "<C-c>", history = "H" }, -- stop an answer, the history
     panel_width = 70,
     model = "sonnet", strong_model = "opus", claude = "claude",
     guide_model = "opus",                  -- |:Purr-guide|
+    guide = "ask",                         -- a PR without a guide: "ask", "auto" or false
     worktree = true,                       -- |purr-worktree|
   })
 <

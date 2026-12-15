@@ -8,6 +8,16 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `purr open [target]` opens Neovim with that review from the shell
+  (`--print` shows the command it would run).
+- One `prefix` option (default `<localleader>`) for the file keys: bare keys
+  in `file_keys` (`viewed = "v"`) go after it, full keys keep working as
+  written. With which-key installed the prefix is the group "purr". `g?`
+  lists every key in a float, on changed files and in the panel.
+- `:Purr prs` picks a PR from `gh pr list` (review requested first, then your
+  own), with the open comments of those you already reviewed. A PR opened
+  without a guide offers to write one; the new `guide` option (`"ask"`,
+  `"auto"` or `false`) controls that.
 - `:Purr guide [model]` writes the guide from Neovim: a background, read-only
   `claude -p` run (`guide_model`, default `opus`) given the target, the files
   changed and the whole diff, so it needs no `gh`, `git` or shell
@@ -19,8 +29,9 @@ follow [Semantic Versioning](https://semver.org/).
   (`.purr/<key>/wt`), in a tab page of its own whose directory is the
   worktree; no more `gh pr checkout`. `setup({ worktree = false })` keeps
   the read-only buffers. `target.json` records it as `worktree`.
-- `:Purr reviews`: the reviews in `.purr/`, to open again or remove
-  (worktree, comments and chats together).
+- `:Purr reviews`: the reviews in `.purr/`, one picker to open again;
+  `:Purr reviews!` removes one instead (worktree, comments and chats
+  together).
 - The chat history: `H` in the chat lists every chat of the review in the
   panel; `<CR>` on one opens its lines in the code window and its chat.
   The key is `keys.history`.

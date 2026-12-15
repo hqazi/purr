@@ -70,6 +70,7 @@ local comments = {
 }
 
 describe("PR submit with a stub gh", function()
+  purr.setup({ guide = false })
   local s = assert(purr.open({ "#12" }, dir))
   store.write_review(dir, "pr-12", { viewed = {}, dismissed = {}, comments = vim.deepcopy(comments) })
 

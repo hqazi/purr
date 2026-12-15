@@ -100,8 +100,9 @@ ln -s ~/.local/share/nvim/lazy/purr/bin/purr ~/.local/bin/purr
 :Purr                 " uncommitted changes (the current branch on a clean tree)
 :Purr feature/x       " a local branch against the default branch
 :Purr 123             " a PR
+:Purr prs             " pick a PR: the ones waiting for your review, then yours
 :Purr --base main     " everything on this branch so far, committed or not
-:Purr reviews         " the reviews you have: open one again, or remove it
+:Purr reviews         " the reviews you have: pick one to open it again (`:Purr reviews!` removes)
 :Purr guide           " with a review open: Claude writes its guide in the background
 ```
 
@@ -136,8 +137,9 @@ branch is created.
   opens straight away. If the PR moved on, the worktree moves to the new
   head (unless you edited files in it).
 - `:Purr reviews` lists every review in `.purr/` (title, open comments,
-  merged or closed, worktree) and opens or removes one. Removing deletes the
-  worktree and the review's comments and chats together.
+  merged or closed, worktree) and opens the one you pick. `:Purr reviews!`
+  removes it instead, after a confirm: the worktree and the review's
+  comments and chats together.
 - The worktree has only what git tracks: no `node_modules`, build output or
   `.env`. Install dependencies there if your LSP needs them.
 - Some language servers index ignored directories; if yours picks up the
@@ -170,8 +172,8 @@ goes back.
 
 Keys on changed files, buffer-local while a session is open (they shadow
 your own mappings of the same keys there until `:Purr close`). Most are
-`<localleader>` and a letter (`\` by default, and in LazyVim). Many also
-have a `:Purr` subcommand that works from any window:
+`<localleader>` and a letter (`\` by default, and in LazyVim). `g?` lists them
+all. Many also have a `:Purr` subcommand that works from any window:
 
 | Key | Does | Command |
 |---|---|---|
@@ -186,11 +188,25 @@ have a `:Purr` subcommand that works from any window:
 | `<localleader>a` / `<localleader>A` | ask Claude (`A`: the stronger model) | `:[range]Purr ask[!]` |
 | `<localleader>o` | the overview, in its own tab, or back to the review | `:Purr overview` |
 | `<localleader><Tab>` | show / hide the panel | `:Purr panel [files\|comments\|chat]` |
+| `g?` | a float with every purr key (also in the panel); `q` or `<Esc>` closes it | |
 
-More commands: `:Purr guide [model]` (write the guide, below), `:Purr chat` (show or hide the chat), `:Purr threads` (chats
+The bare `<Tab>` inside the panel and the chat cycles their views; only the
+toggle above is on the prefix.
+
+**Changing the prefix.** All the keys that start with `<localleader>` follow
+one option: `setup({ prefix = "<leader>r" })` makes them `<leader>rv`,
+`<leader>rc` and so on. In `file_keys` a bare key (`viewed = "v"`) goes after
+the prefix, while one that starts with `<`, `]` or `[`, or is longer than one
+key, is used as written, so `viewed = "<localleader>v"` and `next_hunk = "]]"`
+still work. If `\` is out of reach, LazyVim's own way is
+`vim.g.maplocalleader = ","` in `lua/config/options.lua`. With which-key
+installed, the prefix shows up as the group "purr" on changed files.
+
+More commands: `:Purr prs` (pick a PR from `gh pr list`; a PR opened without a guide offers to write one, see `guide`
+under Configuration), `:Purr guide [model]` (write the guide, below), `:Purr chat` (show or hide the chat), `:Purr threads` (chats
 in the quickfix list), `:Purr comments` (open comments in the quickfix list),
-`:Purr submit` (PR targets), `:Purr refresh`, `:Purr reviews` (open or
-remove a review), `:Purr clean` and `:Purr close`.
+`:Purr submit` (PR targets), `:Purr refresh`, `:Purr reviews` (pick a review
+to open; `:Purr reviews!` to remove one), `:Purr clean` and `:Purr close`.
 
 In the comment float, `<C-t>` cycles the type and `<C-s>` or `:w` saves. In
 the list float (`<CR>` on a box), `e` edits, `d` deletes and `x` resolves.
@@ -237,6 +253,7 @@ purr validate [target]            check guide.json; errors exit 1
 purr comments [target] [--json]   the open comments
 purr resolve <id> [note]          mark one addressed, with a note
 purr clean [target]               remove .purr/<key> (and its worktree)
+purr open [target]                open Neovim with that review (`--print` shows the command)
 ```
 
 - **A guide** (`guide.json`) is written by any tool. It adds a summary,
@@ -297,13 +314,13 @@ These are the defaults:
 ```lua
 require("purr").setup({
   layout = "inline",     -- or "side_by_side"
+  prefix = "<localleader>", -- the start of the keys below that are bare
   -- keys on changed files while a session is open ("" turns one off)
   file_keys = {
     next_hunk = "]]", prev_hunk = "[[", next_comment = "]n", prev_comment = "[n",
-    viewed = "<localleader>v", overlay = "<localleader>d",
-    layout = "<localleader>s", comment = "<localleader>c", comment_file = "<localleader>C",
-    ask = "<localleader>a", ask_strong = "<localleader>A", overview = "<localleader>o",
-    panel = "<localleader><Tab>", collapse = "<localleader>h", collapse_all = "<localleader>H",
+    viewed = "v", overlay = "d", layout = "s", comment = "c", comment_file = "C",
+    ask = "a", ask_strong = "A", overview = "o", panel = "<Tab>", collapse = "h", collapse_all = "H",
+    help = "g?",         -- bare keys go after `prefix`: viewed is <localleader>v
   },
   keys = { cancel = "<C-c>", history = "H" }, -- in the chat: stop the answer, the chat history
   panel_width = 70,      -- the Purr panel
@@ -311,6 +328,7 @@ require("purr").setup({
   strong_model = "opus", -- chat model for <localleader>A / :Purr ask!
   claude = "claude",     -- the claude CLI
   guide_model = "opus",  -- :Purr guide
+  guide = "ask",         -- a PR opened without a guide: "ask" offers to write one, "auto" does, false doesn't
   worktree = true,       -- a PR or branch that isn't checked out: review it in .purr/<key>/wt
 })
 ```

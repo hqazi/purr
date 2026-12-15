@@ -519,6 +519,7 @@ local function common_keys(b)
   vim.keymap.set("n", "<Tab>", function() require("purr.panel").cycle() end,
     vim.tbl_extend("force", o, { desc = "purr: next panel view" }))
   vim.keymap.set("n", k.history, function() M.history() end, vim.tbl_extend("force", o, { desc = "purr: the chat history" }))
+  require("purr.panel").map_help(b)
 end
 
 M.own = nil -- a chat buffer when there is no panel

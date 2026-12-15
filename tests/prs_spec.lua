@@ -1,0 +1,198 @@
+-- :Purr prs (the picker rows, then the picker on the demo repo with a stub gh) and the guide offer after opening a PR.
+local target = require("purr.target")
+local purr = require("purr")
+local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
+
+describe("target.age", function()
+  -- 2026-03-10T12:00:00Z
+  local now = 1773144000
+  it("minutes, hours, days, months", function()
+    assert.equal("1m", target.age("2026-03-10T12:00:00Z", now))
+    assert.equal("5m", target.age("2026-03-10T11:55:00Z", now))
+    assert.equal("3h", target.age("2026-03-10T09:00:00Z", now))
+    assert.equal("2d", target.age("2026-03-08T11:00:00Z", now))
+    assert.equal("3mo", target.age("2025-12-10T12:00:00Z", now))
+    assert.equal("", target.age("nonsense", now))
+  end)
+end)
+
+describe("target.pr_rows", function()
+  local now = 1773144000
+  local groups = {
+    { label = "review requested", prs = {
+      { number = 7, title = "Add members", author = { login = "demo" }, updatedAt = "2026-03-08T11:00:00Z" },
+      { number = 9, title = "Fix ACL", author = { login = "sam" }, isDraft = true, updatedAt = "2026-03-10T09:00:00Z" },
+    } },
+    { label = "yours", prs = {
+      { number = 9, title = "Fix ACL", author = { login = "sam" }, updatedAt = "2026-03-10T09:00:00Z" },
+      { number = 3, title = "Docs", author = { login = "me" }, updatedAt = "2026-03-10T11:55:00Z" },
+    } },
+  }
+  it("one row per PR, review requested first, a PR in both groups once", function()
+    local rows = target.pr_rows(groups, { now = now, open = { [3] = 2, [7] = 1 } })
+    assert.equal({
+      { number = 7, text = "#7  Add members  · demo · 2d · 1 open comment" },
+      { number = 9, text = "#9  Fix ACL  · sam · draft · 3h" },
+      { number = 3, text = "#3  Docs  · me · 5m · 2 open comments" },
+    }, rows)
+  end)
+  it("no PRs, no rows", function()
+    assert.equal({}, target.pr_rows({ { label = "x", prs = {} } }, { now = now }))
+  end)
+end)
+
+-- The demo branch as PR #12 behind a stub gh that answers `pr list` and `pr view`.
+local dir = vim.fn.tempname()
+assert(vim.system({ root .. "/fixtures/make-demo-repo.sh", dir }):wait().code == 0)
+dir = vim.fn.resolve(dir)
+local feature = "feature/notebook-members"
+local function git(...) return vim.trim(vim.system({ "git", "-C", dir, ... }, { text = true }):wait().stdout) end
+git("checkout", "-q", feature)
+git("remote", "add", "origin", dir)
+local oid = git("rev-parse", "HEAD")
+local bin = vim.fn.tempname()
+vim.fn.mkdir(bin, "p")
+vim.fn.writefile({
+  "#!/usr/bin/env bash",
+  'echo "$*" >> "$PURR_GH_LOG"',
+  '[ -f "$PURR_GH_FAIL" ] && { echo "not logged in" >&2; exit 4; }',
+  'case "$1 $2" in',
+  '  "pr list") case "$*" in *review-requested*) cat "$PURR_GH_DIR/requested.json";; *) cat "$PURR_GH_DIR/mine.json";; esac;;',
+  '  *) cat "$PURR_GH_DIR/pr.json";;',
+  "esac",
+}, bin .. "/gh")
+vim.fn.setfperm(bin .. "/gh", "rwxr-xr-x")
+vim.env.PURR_GH_DIR, vim.env.PURR_GH_LOG, vim.env.PURR_GH_FAIL = bin, bin .. "/log", bin .. "/fail"
+local path = vim.env.PATH
+vim.env.PATH = bin .. ":" .. path
+local function json(name, v) vim.fn.writefile({ vim.json.encode(v) }, bin .. "/" .. name) end
+json("requested.json", { { number = 12, title = "Authorise reads by membership", author = { login = "demo" },
+  updatedAt = "2026-03-08T11:00:00Z" } })
+json("mine.json", { { number = 15, title = "Docs tidy", author = { login = "me" }, updatedAt = "2026-03-10T11:00:00Z" } })
+json("pr.json", { number = 12, title = "Authorise reads by membership", body = "Adds members.",
+  url = "https://github.com/demo/notebooks/pull/12", author = { login = "demo" }, baseRefName = "main",
+  headRefName = feature, headRefOid = oid, state = "OPEN" })
+
+local notes = {}
+local notify = vim.notify
+vim.notify = function(msg, level) table.insert(notes, { msg = msg, level = level }) end
+local select = vim.ui.select
+local offered
+vim.ui.select = function(items, opts, cb)
+  offered = { items = items, opts = opts }
+  cb(items[1])
+end
+vim.cmd("cd " .. vim.fn.fnameescape(dir))
+purr.setup({ guide = false })
+vim.cmd("runtime plugin/purr.lua")
+
+describe(":Purr prs on the demo repo with a stub gh", function()
+  it("lists both groups in one select, review requested first, and opens the chosen PR", function()
+    vim.cmd("Purr prs")
+    local texts = vim.tbl_map(function(r) return r.text end, offered.items)
+    assert.matches("^#12  Authorise reads by membership  · demo · ", texts[1])
+    assert.matches("^#15  Docs tidy  · me · ", texts[2])
+    assert.equal(2, #texts)
+    local log = table.concat(vim.fn.readfile(bin .. "/log"), "\n")
+    assert.matches("pr list %-%-json number,title,author,headRefName,isDraft,updatedAt,reviewDecision %-%-search review%-requested:@me", log)
+    assert.matches("pr list %-%-json [%w,]+ %-%-author @me", log)
+    assert.equal("pr-12", purr.session.target.key)
+    purr.close()
+  end)
+
+  it("shows the open comments of a PR that already has a review", function()
+    local store = require("purr.store")
+    store.write_review(dir, "pr-12", { viewed = {}, dismissed = {}, comments = { { id = "c1", file = "app/authz.py",
+      line = 3, side = "head", type = "issue", status = "open", body = "x", at = "x" } } })
+    vim.cmd("Purr prs")
+    assert.matches("· 1 open comment$", offered.items[1].text)
+    purr.close()
+  end)
+
+  it("gh failing says why and offers nothing", function()
+    offered = nil
+    notes = {}
+    vim.fn.writefile({}, bin .. "/fail")
+    vim.cmd("Purr prs")
+    vim.fn.delete(bin .. "/fail")
+    assert.equal(nil, offered)
+    assert.matches("gh pr list: not logged in", notes[#notes].msg)
+  end)
+
+  it("no PRs: a note, no select", function()
+    offered, notes = nil, {}
+    json("requested.json", {})
+    json("mine.json", {})
+    vim.cmd("Purr prs")
+    assert.equal(nil, offered)
+    assert.matches("no open PRs", notes[#notes].msg)
+  end)
+end)
+
+describe("the guide offer after opening a PR", function()
+  local gen = require("purr.guidegen")
+  local start = gen.start
+  local started
+  gen.start = function() started = (started or 0) + 1 end
+  local choice = "Write a guide"
+  vim.ui.select = function(items, opts, cb)
+    offered = { items = items, opts = opts }
+    cb(choice)
+  end
+  --- Open PR `n` (the demo branch under another number) with option `guide`.
+  local function open(n, guide)
+    json("pr.json", { number = n, title = "PR " .. n, body = "", url = "https://github.com/demo/notebooks/pull/" .. n,
+      author = { login = "demo" }, baseRefName = "main", headRefName = feature, headRefOid = oid, state = "OPEN" })
+    purr.setup({ guide = guide })
+    purr.close()
+    offered, started = nil, nil
+    purr.open({ tostring(n) })
+    vim.wait(100, function() return false end, 10)
+  end
+
+  it("ask: offers once, and writes the guide on yes", function()
+    open(21, "ask")
+    assert.equal({ "Write a guide", "Not now" }, offered.items)
+    assert.equal(1, started)
+    open(21, "ask")
+    assert.equal({ nil, nil }, { offered, started }, "not asked again for the same review")
+  end)
+
+  it("a no does nothing", function()
+    choice = "Not now"
+    open(22, "ask")
+    choice = "Write a guide"
+    assert.equal({ true, nil }, { offered ~= nil, started })
+  end)
+
+  it("auto starts the guide without asking; false does nothing", function()
+    open(23, "auto")
+    assert.equal({ nil, 1 }, { offered, started })
+    open(24, false)
+    assert.equal({ nil, nil }, { offered, started })
+  end)
+
+  it("a PR that has a guide is not offered one", function()
+    vim.fn.mkdir(dir .. "/.purr/pr-25", "p")
+    vim.fn.writefile(vim.fn.readfile(root .. "/fixtures/demo-guide.json"), dir .. "/.purr/pr-25/guide.json")
+    open(25, "ask")
+    assert.equal({ nil, nil }, { offered, started })
+  end)
+
+  it("a branch or the working tree is not offered one", function()
+    purr.setup({ guide = "ask" })
+    purr.close()
+    offered, started = nil, nil
+    purr.open({})
+    vim.wait(100, function() return false end, 10)
+    assert.equal({ nil, nil }, { offered, started })
+  end)
+
+  gen.start = start
+end)
+
+purr.close()
+vim.notify = notify
+vim.ui.select = select
+vim.env.PATH = path
+vim.fn.delete(bin, "rf")

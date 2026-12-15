@@ -424,7 +424,7 @@ function M.map_keys(buf)
   end
   map("<CR>", M.enter, "open the item")
   map("q", M.leave, "back to the review")
-  map(require("purr").config.file_keys.overview, M.leave, "back to the review")
+  map(require("purr").resolve_keys(require("purr").config).overview, M.leave, "back to the review")
 end
 
 --- Windows `wins` were resized: rewrap the overviews whose text width changed.
