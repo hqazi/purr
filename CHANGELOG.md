@@ -8,6 +8,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `purr open [target]` opens Neovim with that review from the shell
+  (`--print` shows the command it would run).
 - One `prefix` option (default `<localleader>`) for the file keys: bare keys
   in `file_keys` (`viewed = "v"`) go after it, full keys keep working as
   written. With which-key installed the prefix is the group "purr". `g?`
@@ -27,8 +29,9 @@ follow [Semantic Versioning](https://semver.org/).
   (`.purr/<key>/wt`), in a tab page of its own whose directory is the
   worktree; no more `gh pr checkout`. `setup({ worktree = false })` keeps
   the read-only buffers. `target.json` records it as `worktree`.
-- `:Purr reviews`: the reviews in `.purr/`, to open again or remove
-  (worktree, comments and chats together).
+- `:Purr reviews`: the reviews in `.purr/`, one picker to open again;
+  `:Purr reviews!` removes one instead (worktree, comments and chats
+  together).
 - The chat history: `H` in the chat lists every chat of the review in the
   panel; `<CR>` on one opens its lines in the code window and its chat.
   The key is `keys.history`.

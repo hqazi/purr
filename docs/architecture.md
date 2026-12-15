@@ -127,7 +127,7 @@ review in the main checkout. `store.home(top)` maps a worktree back to its
 `init.open` gives a worktree review a tab page with `:tcd` to the worktree
 (`session.tab`); `:Purr close` closes it. The chat runs in the worktree with
 `--add-dir` on `.purr/<key>/` for the diff. `store.clean` (`:Purr clean`,
-`:Purr reviews` → Remove, `purr clean`) runs `git worktree remove --force`
+`:Purr reviews!`, `purr clean`) runs `git worktree remove --force`
 and `prune` before deleting the directory. A PR head that isn't local is
 fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
 

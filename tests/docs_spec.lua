@@ -8,6 +8,8 @@ local function read(p) return table.concat(vim.fn.readfile(root .. "/" .. p), "\
 local cli = read("lua/purr/cli.lua")
 local cli_cmds = {}
 for c in cli:gmatch("function commands%.(%w+)") do cli_cmds[c] = true end
+-- commands the bash wrapper handles itself (a `case` arm in bin/purr)
+for c in read("bin/purr"):gmatch("\n  (%l+)%)\n") do cli_cmds[c] = true end
 local subs = {}
 for _, s in ipairs(purr.subcommands) do subs[s] = true end
 

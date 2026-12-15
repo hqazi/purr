@@ -305,8 +305,9 @@ function M.remove(home, key)
   return store.clean(home, key)
 end
 
---- :Purr reviews: pick a review in `.purr/` to open or remove.
-function M.reviews()
+--- :Purr reviews: pick a review in `.purr/` and open it; `:Purr reviews!` (`remove`) removes the one you pick
+--- instead, after a confirm.
+function M.reviews(remove)
   local home
   if M.session then
     home = M.session.home
@@ -317,19 +318,15 @@ function M.reviews()
   end
   local list = store.reviews(home)
   if #list == 0 then return notify("no reviews in " .. store.root(home)) end
-  vim.ui.select(list, { prompt = "purr reviews", format_item = store.label }, function(e)
-    if not e then return end
-    vim.ui.select({ "Open", "Remove" }, { prompt = store.label(e) }, function(action)
-      if action == "Open" then
-        M.open(target.words(e.target), home)
-      elseif action == "Remove" then
-        if vim.fn.confirm(("Remove the review %s (comments, chats%s)?"):format(e.key,
-          e.worktree and ", worktree" or ""), "&Yes\n&No", 2) ~= 1 then return end
-        M.remove(home, e.key)
-        M.notify("removed " .. e.key)
-      end
+  vim.ui.select(list, { prompt = remove and "purr reviews: remove" or "purr reviews", format_item = store.label },
+    function(e)
+      if not e then return end
+      if not remove then return M.open(target.words(e.target), home) end
+      if vim.fn.confirm(("Remove the review %s (comments, chats%s)?"):format(e.key,
+        e.worktree and ", worktree" or ""), "&Yes\n&No", 2) ~= 1 then return end
+      M.remove(home, e.key)
+      M.notify("removed " .. e.key)
     end)
-  end)
 end
 
 --- :Purr comments: the open comments in the quickfix list.
@@ -367,7 +364,7 @@ function M.command(words, o)
   elseif sub == "comments" then
     return M.comments()
   elseif sub == "reviews" then
-    return M.reviews()
+    return M.reviews(o.bang)
   elseif sub == "prs" then
     return M.prs()
   elseif sub == "submit" then

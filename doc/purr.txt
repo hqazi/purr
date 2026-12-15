@@ -200,8 +200,9 @@ flow step or a comment opens it in the review's code window; q and
     Write the guide of the open review in the background (|purr-guide|).
 :Purr refresh    Re-diff, reload the guide and review.json.
 :Purr reviews    Pick a review in `.purr/` (title, open comments, merged or
-                closed, worktree), then Open it or Remove it: its worktree,
-                comments and chats, after a confirm.
+                closed, worktree) and open it. :Purr reviews! removes the
+                one you pick instead: its worktree, comments and chats,
+                after a confirm.
 :Purr clean      Delete `.purr/<key>/` (and its worktree) after a confirm.
 :Purr close      End the session: overlays and keys off, panel and the
                 side-by-side window closed; a worktree review's tab closed.
@@ -217,6 +218,8 @@ agent to read. The CLI (`bin/purr`, put it on PATH) runs in the checkout:
   purr comments [target] [--json]   print the open comments
   purr resolve <id> [note] [--target t]   resolve a comment with a note
   purr clean [target]               remove .purr/<key> and its worktree
+  purr open [target]                run `nvim -c "Purr [target]"`: a review
+                                    from the shell (`--print` shows it)
 
 A resolved comment shows dimmed with the agent's note under it. The skills in
 `skills/` (`purr-guide`, `purr-address`) drive this from Claude Code; any

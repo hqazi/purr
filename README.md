@@ -102,7 +102,7 @@ ln -s ~/.local/share/nvim/lazy/purr/bin/purr ~/.local/bin/purr
 :Purr 123             " a PR
 :Purr prs             " pick a PR: the ones waiting for your review, then yours
 :Purr --base main     " everything on this branch so far, committed or not
-:Purr reviews         " the reviews you have: open one again, or remove it
+:Purr reviews         " the reviews you have: pick one to open it again (`:Purr reviews!` removes)
 :Purr guide           " with a review open: Claude writes its guide in the background
 ```
 
@@ -137,8 +137,9 @@ branch is created.
   opens straight away. If the PR moved on, the worktree moves to the new
   head (unless you edited files in it).
 - `:Purr reviews` lists every review in `.purr/` (title, open comments,
-  merged or closed, worktree) and opens or removes one. Removing deletes the
-  worktree and the review's comments and chats together.
+  merged or closed, worktree) and opens the one you pick. `:Purr reviews!`
+  removes it instead, after a confirm: the worktree and the review's
+  comments and chats together.
 - The worktree has only what git tracks: no `node_modules`, build output or
   `.env`. Install dependencies there if your LSP needs them.
 - Some language servers index ignored directories; if yours picks up the
@@ -204,8 +205,8 @@ installed, the prefix shows up as the group "purr" on changed files.
 More commands: `:Purr prs` (pick a PR from `gh pr list`; a PR opened without a guide offers to write one, see `guide`
 under Configuration), `:Purr guide [model]` (write the guide, below), `:Purr chat` (show or hide the chat), `:Purr threads` (chats
 in the quickfix list), `:Purr comments` (open comments in the quickfix list),
-`:Purr submit` (PR targets), `:Purr refresh`, `:Purr reviews` (open or
-remove a review), `:Purr clean` and `:Purr close`.
+`:Purr submit` (PR targets), `:Purr refresh`, `:Purr reviews` (pick a review
+to open; `:Purr reviews!` to remove one), `:Purr clean` and `:Purr close`.
 
 In the comment float, `<C-t>` cycles the type and `<C-s>` or `:w` saves. In
 the list float (`<CR>` on a box), `e` edits, `d` deletes and `x` resolves.
@@ -246,6 +247,7 @@ purr validate [target]            check guide.json; errors exit 1
 purr comments [target] [--json]   the open comments
 purr resolve <id> [note]          mark one addressed, with a note
 purr clean [target]               remove .purr/<key> (and its worktree)
+purr open [target]                open Neovim with that review (`--print` shows the command)
 ```
 
 - **A guide** (`guide.json`) is written by any tool. It adds a summary,

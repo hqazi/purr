@@ -69,6 +69,7 @@ purr validate [target]                 validate guide.json; errors exit 1
 purr comments [target] [--json]        print the open comments
 purr resolve <id> [note] [--target t]  mark a comment resolved, with a note
 purr clean [target]                    remove .purr/<key> and its worktree
+purr open [target]                     open Neovim with that review (for people, not agents)
 ```
 
 `[target]` is a target as in the table above. If it is omitted, purr picks
