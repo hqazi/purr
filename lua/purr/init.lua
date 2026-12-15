@@ -38,6 +38,8 @@ M.defaults = {
   guide_model = "opus",
   -- A PR opened without a guide: "ask" offers to write one, "auto" starts :Purr guide, false does nothing.
   guide = "ask",
+  -- A PR's review threads and conversation on GitHub, fetched with gh when it opens and on :Purr refresh.
+  github = true,
 }
 M.config = vim.deepcopy(M.defaults)
 
@@ -123,7 +125,22 @@ local function load(s)
   s.review = store.read_review(s.home, t.key) or { viewed = {}, comments = {}, dismissed = {} }
   s.model = model.build(s.files, s.review.viewed)
   s.from_disk = not t.head or git.rev_parse(s.top, "HEAD") == (t.headOid or git.rev_parse(s.top, t.head))
+  -- the last copy of the PR's GitHub threads, until a fetch brings new ones
+  s.github = t.kind == "pr" and M.config.github and require("purr.github").read(s.home, t.key) or nil
   require("purr.ask").load(s)
+end
+
+--- Fetch the open PR's GitHub threads in the background and redraw when they land.
+function M.fetch_github()
+  local s = M.session
+  if not (s and s.target.kind == "pr" and M.config.github) then return end
+  require("purr.github").fetch(s.top, s.home, s.target, function(gh, err)
+    if M.session ~= s then return end
+    if not gh then return M.notify("GitHub threads: " .. err, vim.log.levels.WARN) end
+    s.github = gh
+    require("purr.overlay").refresh()
+    require("purr.panel").render()
+  end)
 end
 
 --- :Purr [target]: resolve (in `cwd`, default the current directory) and start
@@ -155,10 +172,12 @@ function M.open(words, cwd)
     s.tab = vim.api.nvim_get_current_tabpage()
   end
   load(s)
+  M.watch(s)
   ov.start(s)
   require("purr.panel").open(s, "files")
   if s.sections then ov.open_step(1) else ov.open_file(ov.order(s)[1]) end
   if s.target.kind == "pr" then require("purr.overview").show() end
+  M.fetch_github()
   M.offer_guide(s)
   return s
 end
@@ -229,10 +248,67 @@ function M.refresh()
   if not n then return notify(err, vim.log.levels.ERROR) end
   for k, v in pairs(n) do s[k] = v end
   load(s)
+  -- what is on disk now is seen: the watcher only reacts to what comes after
+  for name in pairs(s.seen or {}) do s.seen[name] = store.read_text(store.dir(s.home, s.target.key) .. "/" .. name) end
   local ov = require("purr.overlay")
   ov.refresh()
   ov.sync_split(ov.code_win())
   require("purr.panel").render()
+end
+
+--- The files in `.purr/<key>/` an agent writes through the CLI (`purr guide`, `purr resolve`, `purr reply`).
+M.WATCHED = { "guide.json", "review.json" }
+
+local watcher
+
+local function unwatch()
+  if watcher then
+    watcher:stop()
+    if not watcher:is_closing() then watcher:close() end
+    watcher = nil
+  end
+end
+
+--- Watch session `s`'s `.purr/<key>/` so a guide or a reply an agent writes shows up without :Purr refresh.
+--- Changes to a file come in bursts (the temporary file, the rename): one check after they settle.
+function M.watch(s)
+  unwatch()
+  local dir = store.dir(s.home, s.target.key)
+  vim.fn.mkdir(dir, "p")
+  s.seen = {}
+  for _, name in ipairs(M.WATCHED) do s.seen[name] = store.read_text(dir .. "/" .. name) end
+  local w = vim.uv.new_fs_event()
+  if not w then return end
+  local pending = false
+  local ok = pcall(w.start, w, dir, {}, function(err, name)
+    if err or pending or not vim.tbl_contains(M.WATCHED, name) then return end
+    pending = true
+    vim.defer_fn(function()
+      pending = false
+      M.on_disk(s)
+    end, 150)
+  end)
+  if ok then watcher = w else w:close() end
+end
+
+--- A watched file of session `s` may have changed: when one differs from what the session last saw and from
+--- what this Neovim wrote, it came from outside; refresh and say so.
+function M.on_disk(s)
+  if M.session ~= s or not s.seen then return end
+  local dir, changed = store.dir(s.home, s.target.key), {}
+  for _, name in ipairs(M.WATCHED) do
+    local path = dir .. "/" .. name
+    local text = store.read_text(path)
+    if text ~= s.seen[name] then
+      s.seen[name] = text
+      if text ~= store.written[path] then table.insert(changed, name) end
+    end
+  end
+  if #changed == 0 then return end
+  M.refresh()
+  local what = vim.tbl_map(function(n) return n == "guide.json" and "the guide" or "the comments" end, changed)
+  M.notify(table.concat(what, " and ") .. " changed outside Neovim: review refreshed")
+  if vim.tbl_contains(changed, "guide.json") then M.report_guide(s.guide_result) end
 end
 
 --- After review.json changed: redraw everything from `review`.
@@ -266,6 +342,7 @@ function M.close()
   require("purr.guidegen").close()
   require("purr.overlay").stop()
   require("purr.panel").close()
+  unwatch()
   M.session = nil
   if tab and vim.api.nvim_tabpage_is_valid(tab) then
     if #vim.api.nvim_list_tabpages() == 1 then vim.cmd("tabnew") end
@@ -363,7 +440,8 @@ function M.command(words, o)
   if needs_session[sub] and not M.session then return notify("no review open: :Purr [target]", vim.log.levels.WARN) end
   local ov = require("purr.overlay")
   if sub == "refresh" then
-    return M.refresh()
+    M.refresh()
+    return M.fetch_github()
   elseif sub == "close" then
     return M.close()
   elseif sub == "clean" then

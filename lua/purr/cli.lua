@@ -7,10 +7,16 @@ local store = require("purr.store")
 local target = require("purr.target")
 
 local USAGE = [[
-usage: purr dir [target]                 print .purr/<key> (creates nothing)
+usage: purr context [target] [--json]   the target, the guide and comments, the files and hunks (path#n)
+       purr guide [target] [--merge] [--check] < guide.json
+                                         submit a guide: checked, then written; errors exit 1
        purr validate [target]            validate .purr/<key>/guide.json; errors exit 1
-       purr comments [target] [--json]  print the open comments (markdown, or JSON)
+       purr comments [target] [--json] [--github]
+                                         print the open comments (markdown, or JSON); --github: a PR's
+                                         unresolved review threads on GitHub
+       purr reply <id> <note> [--target t]    answer a comment, leaving it open
        purr resolve <id> [note] [--target t]  mark a comment resolved with a note
+       purr dir [target]                 print .purr/<key> (creates nothing)
        purr clean [target]               remove .purr/<key>
        purr open [target]                open Neovim with that review (the plugin must be installed)
 
@@ -24,6 +30,15 @@ local function out(s) io.stdout:write(s, "\n") end
 local function die(msg, code)
   io.stderr:write("purr: ", msg, "\n")
   os.exit(code or 1)
+end
+
+--- Split the flags in `names` off `args`: the other words, and { [flag] = true }.
+local function flags(args, names)
+  local rest, set = {}, {}
+  for _, a in ipairs(args) do
+    if vim.tbl_contains(names, a) then set[a] = true else table.insert(rest, a) end
+  end
+  return rest, set
 end
 
 --- The checkout that holds .purr/ (the main one, also from inside a review
@@ -70,14 +85,27 @@ end
 
 local commands = {}
 
-function commands.comments(args)
-  local json, rest = false, {}
-  for _, a in ipairs(args) do
-    if a == "--json" then json = true else table.insert(rest, a) end
+--- `purr comments --github`: the PR's unresolved GitHub threads, fetched afresh (the last copy when gh fails).
+local function github_comments(top, key, t, json)
+  local github = require("purr.github")
+  if t.kind ~= "pr" then die("--github: " .. key .. " is not a PR") end
+  local gh, err = github.fetch(top, top, t)
+  if not gh then
+    gh = github.read(top, key)
+    if not gh then die(err) end
+    io.stderr:write("purr: ", err, "; showing the copy from ", gh.fetched or "earlier", "\n")
   end
+  if json then return out((vim.json.encode(github.unresolved(gh)):gsub("\\/", "/"))) end
+  out(table.concat(github.markdown(gh), "\n"))
+end
+
+function commands.comments(args)
+  local rest, opt = flags(args, { "--json", "--github" })
+  local json = opt["--json"]
   args = rest
   local top, key = locate_review(args)
   local t, review = load(top, key)
+  if opt["--github"] then return github_comments(top, key, t, json) end
   local cm = require("purr.comments")
   if json then
     out(vim.json.encode(cm.open_list(review.comments)))
@@ -86,7 +114,8 @@ function commands.comments(args)
   end
 end
 
-function commands.resolve(args)
+--- Split `--target t` off `args`: the other words, and the target words.
+local function target_opt(args)
   local rest, tgt, k = {}, {}, 1
   while k <= #args do
     if args[k] == "--target" then
@@ -97,26 +126,109 @@ function commands.resolve(args)
       k = k + 1
     end
   end
+  return rest, tgt
+end
+
+--- resolve and reply: `fn(review, id, note)` changes comment `id`; `done` names what it did.
+local function answer(args, usage, fn, done)
+  local rest, tgt = target_opt(args)
   local id, note = rest[1], table.concat({ unpack(rest, 2) }, " ")
-  if not id then die("usage: purr resolve <id> [note] [--target t]", 2) end
+  if not id then die("usage: " .. usage, 2) end
   local top, key = locate_review(tgt)
   local t, review = load(top, key)
   local cm = require("purr.comments")
-  local c, err = cm.resolve(review, id, note)
+  local c, err = fn(review, id, note)
   if not c then die(err) end
   local ok, werr = cm.save(top, t, review)
   if not ok then die(werr) end
-  out(("resolved %s (%s)"):format(id, cm.location(c)))
+  out(("%s %s (%s)"):format(done, id, cm.location(c)))
 end
 
-function commands.validate(args)
-  local top = home()
+function commands.resolve(args)
+  answer(args, "purr resolve <id> [note] [--target t]", require("purr.comments").resolve, "resolved")
+end
+
+function commands.reply(args)
+  answer(args, "purr reply <id> <note> [--target t]", require("purr.comments").reply, "replied to")
+end
+
+--- The target the words name, resolved afresh (a PR's head from gh), and its diff: top, t, files. In a review
+--- worktree with no words, that review's target.
+local function resolved(args)
+  local top, wkey = home()
+  if wkey and #args == 0 then
+    local saved = store.read_target(top, wkey)
+    if saved then args = target.words(saved) end
+  end
   local spec, perr = target.parse(args)
   if not spec then die(perr, 2) end
   local t, warnings = target.resolve(top, spec)
   if not t then die(warnings) end
   local files, derr = git.diff(top, t.base, t.head)
   if not files then die(derr) end
+  return top, t, files
+end
+
+function commands.context(args)
+  local words, opt = flags(args, { "--json" })
+  local top, t, files = resolved(words)
+  local dir = store.dir(top, t.key)
+  local xok, xerr = store.ensure_exclude(top)
+  if not xok then die(xerr) end
+  local text, derr = git.diff_text(top, t.base, t.head)
+  if not text then die(derr) end
+  vim.fn.mkdir(dir, "p")
+  local diff = dir .. "/diff.patch"
+  if vim.fn.writefile(vim.split(text, "\n", { plain = true }), diff) ~= 0 then die("cannot write " .. diff) end
+  local code = top
+  if target.needs_worktree(top, t) then
+    local wt = store.worktree(top, t.key)
+    code = git.rev_parse(wt, "HEAD") == t.headOid and wt or nil
+  end
+  local g, res = require("purr.guide").load(top, t, files)
+  local review = store.read_review(top, t.key) or { comments = {} }
+  local ctx = require("purr.context")
+  local c = { target = t, files = files, dir = dir, diff = diff, code = code, guide = ctx.guide_state(g, res),
+    open = #require("purr.comments").open_list(review.comments) }
+  local gh = t.kind == "pr" and require("purr.github").read(top, t.key)
+  if gh then c.github = #require("purr.github").unresolved(gh) end
+  if opt["--json"] then
+    out((vim.json.encode(ctx.json(c)):gsub("\\/", "/")))
+  else
+    out(table.concat(ctx.lines(c), "\n"))
+  end
+end
+
+function commands.guide(args)
+  local words, opt = flags(args, { "--merge", "--check" })
+  local top, t, files = resolved(words)
+  local guide = require("purr.guide")
+  local path = store.dir(top, t.key) .. "/guide.json"
+  local base
+  if opt["--merge"] then
+    local current, cres = guide.load(top, t, files)
+    if not cres then die("--merge: no guide at " .. path .. " yet; submit a whole one first") end
+    if not current then die("--merge: the guide at " .. path .. " is invalid (purr validate); submit a whole one") end
+    base = current
+  end
+  local text = io.stdin:read("*a") or ""
+  if vim.trim(text) == "" then die("no guide on stdin: purr guide [target] < guide.json", 2) end
+  local g, res = guide.submit(top, t, files, text, { base = base })
+  for _, e in ipairs(res.errors) do out("error: " .. e) end
+  for _, w in ipairs(res.warnings) do out("warning: " .. w) end
+  if not g then die(("%d error(s); nothing written"):format(#res.errors)) end
+  local counts = ("%d sections, %d findings, %d warning%s"):format(#(g.sections or {}), #(g.findings or {}),
+    #res.warnings, #res.warnings == 1 and "" or "s")
+  if opt["--check"] then return out("ok, not written (--check): " .. counts) end
+  local xok, xerr = store.ensure_exclude(top)
+  if not xok then die(xerr) end
+  local wok, werr = store.write_text(path, guide.encode(g))
+  if not wok then die(werr) end
+  out(("ok: %s (%s)"):format(path, counts))
+end
+
+function commands.validate(args)
+  local top, t, files = resolved(args)
   local path = store.dir(top, t.key) .. "/guide.json"
   local _, res = require("purr.guide").load(top, t, files)
   if not res then die("no guide at " .. path) end

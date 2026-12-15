@@ -44,8 +44,12 @@ When it isn't, purr works the same way.
   uses few tokens.
 - **Post to GitHub** as one review (Approve, Comment or Request changes),
   with a check that the PR head hasn't moved.
-- **Hand off to agents** through plain files: `comments.md` for the agent to
-  read, and `purr resolve` to mark a comment done with a note you see in
+- **See the PR's discussion on GitHub:** other reviewers' threads show on
+  their lines next to your comments (resolved ones as one dim line), and
+  the overview lists the open threads and the conversation. Read-only.
+- **Hand off to agents** through a small CLI: `purr context` to learn the
+  review in a few lines, `purr guide` to submit a guide, `purr comments` to
+  read your comments, and `purr resolve` to mark a comment done with a note you see in
   Neovim.
 - **AI guides from any tool:** `:Purr guide` writes one in the background
   with your `claude` CLI (read-only, no `gh` or shell to approve); or use a
@@ -163,10 +167,22 @@ code window: a file, or the line of a comment or finding.
 
 The **overview** is a dashboard of the whole review in a tab page of its
 own: the target, the guide's summary, decisions, findings, flows and
-sections, the PR description or commits, and your open comments.
+sections, the PR description or commits, your open comments and, for a PR,
+the unresolved threads and the conversation on GitHub.
 `<localleader>o` (or `:Purr overview`) switches between it and the review;
 in the overview `<CR>` opens the item under the cursor in the review and `q`
 goes back.
+
+**GitHub threads.** A PR fetches its review threads and conversation with
+one `gh api graphql` call when it opens and on `:Purr refresh`, in the
+background, and keeps the last copy in `.purr/pr-<n>/github.json`, so the
+next review shows them at once. An open thread is a box on its line
+(`GitHub · @author · 2 replies`, the first comment and each reply's first
+line); a resolved one is one dim line; `<localleader>h` collapses it like
+any box. `<CR>` on it opens the whole thread in a float, and `o` there opens
+it on GitHub. A thread whose code has changed since (outdated) is listed in
+the panel and the overview but not drawn. purr only reads them: reply and
+resolve on GitHub. `setup({ github = false })` turns this off.
 
 ![The overview: the target, the AI summary and diagram, decisions, findings, a flow, the sections in reading order and your open comments](docs/overview.png)
 
@@ -248,17 +264,34 @@ session with `<localleader>s` or `:Purr layout`.
 purr and agents only share files in `.purr/<key>/`, plus a small CLI:
 
 ```
-purr dir [target]                 print .purr/<key>
+purr context [target] [--json]    the target, guide and comments state, files and hunks (path#n)
+purr guide [target] [--merge]     submit a guide on stdin: checked, then written; errors exit 1
 purr validate [target]            check guide.json; errors exit 1
-purr comments [target] [--json]   the open comments
+purr comments [target] [--json]   the open comments (--github: a PR's unresolved GitHub threads)
+purr reply <id> <note>            answer a comment, leaving it open
 purr resolve <id> [note]          mark one addressed, with a note
+purr dir [target]                 print .purr/<key>
 purr clean [target]               remove .purr/<key> (and its worktree)
 purr open [target]                open Neovim with that review (`--print` shows the command)
 ```
 
-- **A guide** (`guide.json`) is written by any tool. It adds a summary,
+- **A guide** (`guide.json`) comes from any tool. It adds a summary,
   decisions for the reviewer, flows, a reading order in sections and
-  findings. Check it with `purr validate`.
+  findings. An agent runs `purr context`, which prints in a few lines
+  everything it needs to start: the target, where the code and the whole diff
+  are, and each file changed with its hunks numbered (`app/policy.py#2`).
+  It then writes the whole guide as one JSON document and pipes it to
+  `purr guide`. purr fills in what it can (version, target, head, ids),
+  expands hunk ids into line ranges, checks it and writes it only when it
+  has no errors, so a broken guide never lands. `--merge` adds findings or
+  sections to the guide that is there; `--check` checks without writing.
+  A guide written straight to the file is checked by `purr validate`.
+- **GitHub threads.** For a PR, `purr comments --github` prints the
+  unresolved review threads from GitHub (fetched afresh, or the last copy
+  when `gh` fails), and `purr context` counts them.
+- **An open review follows along.** purr watches `.purr/<key>/`: a guide
+  or reply an agent writes through the CLI shows up in Neovim right away,
+  with no `:Purr refresh`.
 - **`:Purr guide [model]`** writes the guide for the open review from
   Neovim: a background `claude -p` run (`guide_model`, `opus` by default;
   `:Purr guide sonnet` for another) with read and search tools only. purr
@@ -279,8 +312,9 @@ purr open [target]                open Neovim with that review (`--print` shows 
   item per model, `guide_model` first.
 - **Comments** are written by purr. An agent reads `comments.md` (or
   `purr comments --json`), fixes the code and runs
-  `purr resolve <id> "<what it did>"`. The note shows under the comment in
-  Neovim.
+  `purr resolve <id> "<what it did>"`, or answers with
+  `purr reply <id> "<answer>"`, which leaves the comment open for you to
+  decide. The note shows under the comment in Neovim.
 
 The formats are documented in [docs/agents.md](docs/agents.md), so you can
 use any LLM or script.
@@ -289,15 +323,14 @@ use any LLM or script.
 
 Two optional skills come with purr:
 
-- **`purr-guide`**: "guide my changes / branch x / PR 123 for purr". Reads
-  the diff, writes `guide.json` and validates it. It follows the same
-  instructions as `:Purr guide` (`skills/purr-guide/guide.md`). Permissions:
-  `Bash(purr *)`, `Bash(git diff*)`, `Bash(git log*)`, `Bash(git status*)`,
-  `Bash(git show*)`, `Bash(git cat-file*)`, `Bash(git fetch origin pull/*)`,
-  `Bash(gh pr view*)`, `Bash(gh pr diff*)`, plus read access and write access
-  to `.purr/`.
+- **`purr-guide`**: "guide my changes / branch x / PR 123 for purr". Runs
+  `purr context`, reads the diff and submits the guide with `purr guide`. It
+  follows the same instructions as `:Purr guide`
+  (`skills/purr-guide/guide.md`). Permissions: `Bash(purr *)`,
+  `Bash(git show*)` and `Bash(gh pr view*)`, plus read access.
 - **`purr-address`**: "address my review". Reads `purr comments`, fixes
-  each one and runs `purr resolve <id> "<note>"`. Permissions:
+  each one and runs `purr resolve <id> "<note>"` (or `purr reply` to
+  answer a question). Permissions:
   `Bash(purr *)` and the usual edit tools.
 
 Install them as a Claude Code plugin:
@@ -337,6 +370,7 @@ require("purr").setup({
   claude = "claude",     -- the claude CLI
   guide_model = "opus",  -- :Purr guide
   guide = "ask",         -- a PR opened without a guide: "ask" offers to write one, "auto" does, false doesn't
+  github = true,         -- a PR's review threads and conversation on GitHub (gh), fetched on open and :Purr refresh
   worktree = true,       -- a PR or branch that isn't checked out: review it in .purr/<key>/wt
 })
 ```

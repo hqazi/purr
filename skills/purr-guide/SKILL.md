@@ -1,6 +1,6 @@
 ---
 name: purr-guide
-description: Write a reading guide for the purr Neovim review tool. Use when the user asks to review or guide their uncommitted changes, a branch or a PR "for purr" ("guide my changes for purr", "purr guide branch feature/x", "review PR 123 for purr"). Reads the diff, writes .purr/<key>/guide.json (prose and line references only, never the diff), validates it with `purr validate` and says how to open it with `:Purr`.
+description: Write a reading guide for the purr Neovim review tool. Use when the user asks to review or guide their uncommitted changes, a branch or a PR "for purr" ("guide my changes for purr", "purr guide branch feature/x", "review PR 123 for purr"). Reads the change with `purr context` and the diff, submits the guide (prose and line references only, never the diff) with `purr guide`, and says how to open it with `:Purr`.
 ---
 
 # Reading guide for purr
@@ -14,7 +14,8 @@ look, in what order, what to check, and what you think is wrong.
 
 The output is prose and line references. **Never copy the diff or file
 contents into `guide.json`.** purr shows the real code. Do not edit, build or
-commit anything; write only under `.purr/`.
+commit anything, and do not write under `.purr/` yourself: `purr guide`
+writes the guide.
 
 ## Steps
 
@@ -22,32 +23,31 @@ Run everything from inside the checkout. `<target>` is what the user gave:
 nothing (uncommitted changes, or the current branch on a clean tree), a
 branch name, or a PR (`123`, `#123`, `owner/repo#123`, a PR URL).
 
-1. **Locate.** `purr dir <target>` prints `.purr/<key>` (`changes`,
-   `branch-<slug>` or `pr-<n>`). Write the guide to `<that dir>/guide.json`
-   (create the directory if it is missing).
-2. **Read the change**, `--stat` first when it is big:
-   - uncommitted changes: `git diff HEAD`, and `git status --porcelain` for
-     untracked files (read those whole, they are all added);
-   - a branch: `git diff <default>...<branch>` (`<default>` is `origin/HEAD`,
-     else `main`, else `master`); `git log <default>..<branch>` for intent;
-   - a PR: `gh pr view <n> --json title,body,baseRefName,headRefOid` and
-     `gh pr diff <n>`.
-   Then read the files at head around the hunks and follow callers, callees
-   and tests outside the diff where it matters: on disk when the head is
-   checked out, else in `<that dir>/wt/` if purr made a worktree, else with
-   `git show <head>:<path>` (if `git cat-file -e <headRefOid>` fails, run
-   `git fetch origin pull/<n>/head` first). Line numbers are those of the head files; base-side lines are
-   those of the base version.
-3. **Write `guide.json`** following [guide.md](guide.md), next to this
-   file: read it first. It says what a good guide contains and gives the
-   JSON shape with an example.
-4. **Validate.** `purr validate <target>`. Fix every `error:` and run it again
-   until it prints `ok`. Fix warnings that point at a real mistake (a field
-   name typo, a finding on the wrong line); a finding outside a changed hunk
-   may be fine.
+1. **Get the context.** `purr context <target>` prints, in a few lines: the
+   target, where the head's code is, the path of the whole diff
+   (`diff.patch`), whether a guide exists, and every file changed with its
+   diff hunks numbered (`app/policy.py  #1 10-24, #2 base 40-41`). For a PR,
+   `gh pr view <n> --json title,body` gives the intent.
+2. **Read the change**: the diff file (grep it when it is big), then the
+   files at head around the hunks, following callers, callees and tests
+   outside the diff where it matters. The `code:` line says where the head's
+   files are; when it says they are not on disk, use `git show <head>:<path>`.
+   Line numbers are those of the head files; base-side lines are those of the
+   base version.
+3. **Write the guide** following [guide.md](guide.md), next to this file:
+   read it first. It says what a good guide contains and gives the JSON
+   shape with an example. Name section hunks by the ids from step 1.
+4. **Submit it** on stdin: `purr guide <target> <<'EOF'` … `EOF`, or from a
+   file you wrote outside the repo, `purr guide <target> < /tmp/guide.json`.
+   purr checks it and writes `.purr/<key>/guide.json` only when there are no
+   errors. Fix every `error:` and submit again. Fix warnings that point at a
+   real mistake (a finding on the wrong line); a finding outside a changed
+   hunk may be fine. To add findings to a guide that is already there, submit
+   only them with `--merge`: `{"findings": [...]}`.
 5. **Hand over.** One short paragraph (what the change does, how many
    required findings), then exactly: open with `:Purr <target>` (just `:Purr`
-   for uncommitted changes or the current branch).
+   for uncommitted changes or the current branch). If it is already open,
+   it picks the guide up by itself.
 
-If `purr dir` or `purr validate` fails for any other reason (not a git
+If `purr context` or `purr guide` fails for any other reason (not a git
 checkout, `gh` not logged in, PR not found), stop and show the message.

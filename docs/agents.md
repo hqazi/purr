@@ -2,14 +2,17 @@
 
 This page is for anyone who wants an LLM, a script or a CI job to work
 with purr. purr and agents never call each other. They share a directory of
-files and a small CLI:
+files, and agents go through a small CLI:
 
-- a **guide producer** writes `guide.json` and purr reads it (`:Purr guide`
-  makes purr one more producer, through the same validation);
-- **purr** writes the reviewer's comments, and an agent reads them and marks
-  them resolved through `purr resolve`.
+- `purr context` tells an agent what it needs to start, in a few lines;
+- a **guide producer** submits the guide with `purr guide`, which checks it
+  and writes `guide.json` (`:Purr guide` makes purr one more producer,
+  through the same path);
+- **purr** writes the reviewer's comments, and an agent reads them
+  (`purr comments`) and answers them (`purr resolve`, `purr reply`).
 
-Apart from that, neither side writes the other's files.
+An open review in Neovim watches the directory, so what an agent writes
+through the CLI shows up there by itself. Agents never write purr's files.
 
 The two Claude Code skills in [`skills/`](../skills) are worked examples:
 [`purr-guide`](../skills/purr-guide/SKILL.md) is a guide producer with
@@ -42,8 +45,9 @@ time it runs, so the directory never shows in `git status`.
 | `review.json` | purr | viewed marks, comments, section marks, dismissed findings |
 | `comments.md` | purr | the open comments as markdown, rewritten on every change |
 | `threads/T<n>.json` | purr | chat threads |
-| `diff.patch` | purr | the whole diff (`git diff` base → head), rewritten when a chat question is sent or a guide run starts, for the agent to read |
-| `guide.json` | guide producer | the guide; purr writes it only on `:Purr guide`, after validating it, and asks before replacing one |
+| `diff.patch` | purr | the whole diff (`git diff` base → head), rewritten by `purr context`, a chat question or a guide run, for the agent to read |
+| `guide.json` | guide producer | the guide; `purr guide` and `:Purr guide` write it after checking it (`:Purr guide` asks before replacing one) |
+| `github.json` | purr | a PR's review threads and conversation on GitHub, the last copy fetched (`purr comments --github`) |
 | `guide.rejected.json` | purr | the last answer of a `:Purr guide` run that failed validation twice, for debugging; removed when a later run succeeds |
 | `wt/` | purr | the review worktree, when the target isn't checked out |
 
@@ -64,18 +68,75 @@ modules the plugin uses. Run it inside the checkout. It works when
 symlinked onto `PATH`.
 
 ```
-purr dir [target]                      print .purr/<key> (creates nothing)
+purr context [target] [--json]         the review in a few lines: target, code, diff, guide, comments, hunks
+purr guide [target] [--merge] [--check]  submit a guide on stdin; errors exit 1 and write nothing
 purr validate [target]                 validate guide.json; errors exit 1
-purr comments [target] [--json]        print the open comments
+purr comments [target] [--json] [--github]  print the open comments, or a PR's unresolved GitHub threads
+purr reply <id> <note> [--target t]    answer a comment, leaving it open
 purr resolve <id> [note] [--target t]  mark a comment resolved, with a note
+purr dir [target]                      print .purr/<key> (creates nothing)
 purr clean [target]                    remove .purr/<key> and its worktree
 purr open [target]                     open Neovim with that review (for people, not agents)
 ```
 
 `[target]` is a target as in the table above. If it is omitted, purr picks
 what `:Purr` with no argument would pick. The exception is
-`comments`/`resolve`: they use the only key in `.purr/`, or the one opened
-most recently.
+`comments`/`reply`/`resolve`: they use the only key in `.purr/`, or the one
+opened most recently.
+
+### purr context
+
+Everything an agent needs before it reads the change, and nothing it can
+read itself. For the demo branch:
+
+```
+branch feature/notebook-members
+base 37d25747aacc (main) → head 6731eacecf92
+code: /work/demo
+dir: /work/demo/.purr/branch-feature-notebook-members
+diff: /work/demo/.purr/branch-feature-notebook-members/diff.patch
+guide: none (write one and submit it with `purr guide`)
+comments: 0 open
+files (8; hunk n of a file is "path#n", head lines unless marked base):
+A app/authz.py +11  #1 1-11
+M app/generated/api_types.py -2  #1 9-14, #2 17-22
+D app/legacy_acl.py -8  #1 base 1-8
+R docs/notebooks.md ← docs/api.md +4 -4  #1 2-18
+…
+```
+
+`code:` is where the head's files are: the checkout, the review worktree,
+or, when neither has them, a hint to use `git show <head>:<path>`. `diff:`
+is the whole diff (untracked files included), written on every call. Each
+file line has its status (`A`dded, `M`odified, `D`eleted, `R`enamed), the
+lines added and removed and its diff hunks (3 lines of context, as GitHub
+shows them), numbered from 1. A hunk is given in head line numbers, or in
+base line numbers (`base`) when it only removes lines. `--json` gives the
+same as one object.
+
+### purr guide
+
+`purr guide [target] < guide.json` submits a guide: the whole document, on
+stdin. purr checks it as `purr validate` would and writes
+`.purr/<key>/guide.json` only when there are no errors; otherwise it prints
+every `error:` and `warning:` line, exits 1 and writes nothing. On success
+it prints `ok: <path> (N sections, M findings, K warnings)`.
+
+What you submit may be shorter than the file format below. purr fills in:
+
+- `version`, `target` (the target you named) and `head` (its head commit),
+  when they are missing;
+- an `id` for each section (`s1`, `s2`…) and finding (`F1`, `F2`…) without
+  one; set ids yourself where flows or findings refer to a section;
+- section hunks given as strings: `"app/authz.py#2"` is hunk 2 of the file
+  as `purr context` numbers them, and `"app/authz.py"` is every hunk of it.
+  They are written as `{ file, start, end, side }` ranges.
+
+`--merge` merges what you submit into the current (valid) guide: sections
+and findings with an id already there replace it and others are added
+(`files[]` entries by `path`), `flows` and `decisions` are added, and any
+other field replaces the old one. So `{"findings": [ … ]}` adds findings.
+`--check` checks without writing.
 
 ## guide.json
 
@@ -188,10 +249,33 @@ Comments from the reviewer. Address each, then run `purr resolve <id> "<what you
    Why a new cache here?
 ```
 
+For a PR, `purr comments --github` prints the unresolved review threads
+from GitHub, which often hold context the reviewer's own comments assume.
+It fetches them with `gh` and falls back to the last copy (saying so on
+stderr) when that fails:
+
+```markdown
+# Unresolved review threads on GitHub (2)
+
+1. [G1] `app/authz.py:2-4`
+   @alice: Why a set here?
+   ↳ @bob: Lookups are hot.
+
+2. [G3] `app/repo/notebooks.py:12 (outdated)`
+   @alice: Stale now.
+```
+
+With `--json`, each thread is `{ id, file, line, endLine?, side, resolved,
+outdated, fileLevel?, comments: [{ author, body, at, url }] }`. They are
+read-only: an agent never answers them through purr.
+
 `purr comments --json` gives the same comments as objects. To address a
 comment, change the code and then run `purr resolve <id> "<one sentence>"`.
-Don't edit `review.json` or `comments.md` directly. The plugin shows the note
-dimmed under the comment the next time it reads the review.
+To answer one without closing it (a question, or something the reviewer
+should decide), run `purr reply <id> "<answer>"`: it sets `reply` and leaves
+the comment open, and `comments.md` shows it under the comment as
+`↳ your reply: …`. Don't edit `review.json` or `comments.md` directly. An
+open review shows the note under the comment as soon as it is written.
 
 ## Posting to GitHub
 
@@ -210,12 +294,13 @@ review-level or outside a changed hunk) go into the body as
 `:Purr guide [model]` runs `claude -p` in the background, locked down like a
 chat (below) with `--max-turns 40`, and the model given or `guide_model`
 (`opus`). The prompt holds the target (kind, PR title and body, base and
-head), the files changed, the path of `diff.patch` and the instructions in
+head), the files changed with their hunks as `purr context` lists them, the
+path of `diff.patch` and the instructions in
 [`skills/purr-guide/guide.md`](../skills/purr-guide/guide.md), the same ones
-the `purr-guide` skill follows. The agent answers with the guide JSON only.
-purr validates it as `purr validate` would; with errors it resumes the
-session once with the error list, and a second failure is kept in
-`guide.rejected.json`.
+the `purr-guide` skill follows. The agent answers with the guide JSON only,
+in the shorthand `purr guide` takes. purr submits it as `purr guide` would;
+with errors it resumes the session once with the error list, and a second
+failure is kept in `guide.rejected.json`.
 
 ## Chats
 

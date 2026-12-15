@@ -99,7 +99,38 @@ function M.build(st, width)
     table.insert(o.hls, { #o.lines - 1, 14, 14 + #loc, "PurrOverviewDim" })
     o.comments[#o.lines] = c.id
   end
+  M.github(st, o, add)
   return o
+end
+
+--- ON GITHUB, for a PR whose threads were fetched: the unresolved review threads (an outdated one marked so),
+--- then the conversation, each on one line: author, where, the first line.
+function M.github(st, o, add)
+  local gh = st.session.github
+  if st.session.target.kind ~= "pr" or not gh then return end
+  local github = require("purr.github")
+  local open = github.unresolved(gh)
+  add("")
+  add(("ON GITHUB (%d unresolved thread%s, %d comment%s)"):format(#open, #open == 1 and "" or "s", #gh.conversation,
+    #gh.conversation == 1 and "" or "s"), "PurrOverviewSection")
+  if #open + #gh.conversation == 0 then add("  nothing yet", "PurrOverviewDim") end
+  local function first(body) return vim.split(vim.trim(body or ""), "\n", { plain = true })[1] or "" end
+  for _, x in ipairs(open) do
+    local c = x.comments[1]
+    local who, loc = "@" .. c.author, github.location(x)
+    local text = ("  %s  %s  %s"):format(who, loc, first(c.body))
+    add(text)
+    table.insert(o.hls, { #o.lines - 1, 2, 2 + #who, "PurrGithub" })
+    table.insert(o.hls, { #o.lines - 1, 4 + #who, 4 + #who + #loc, "PurrOverviewDim" })
+    o.jumps[#o.lines] = { file = x.file, line = not (x.outdated or x.fileLevel) and (x.endLine or x.line) or nil,
+      side = x.side }
+  end
+  for _, c in ipairs(gh.conversation) do
+    local who = "@" .. c.author
+    local state = c.state and c.state ~= "commented" and (c.state:gsub("_", " ") .. ": ") or ""
+    add(("  %s  %s%s"):format(who, state, first(c.body)))
+    table.insert(o.hls, { #o.lines - 1, 2, 2 + #who, "PurrGithub" })
+  end
 end
 
 --- The guide's sections of the overview: AI OVERVIEW, DECISIONS,

@@ -26,21 +26,6 @@ local function notify(msg, level) purr().notify(msg, level) end
 
 -- Pure parts ---------------------------------------------------------------------
 
---- The guide's `target` for target.json `t`.
-function M.target_json(t)
-  if t.kind == "pr" then return { kind = "pr", number = t.number } end
-  if t.kind == "branch" then return { kind = "branch", branch = t.branch } end
-  return { kind = "changes" }
-end
-
---- target_json as JSON text, keys in a fixed order (vim.json.encode's order is not).
-function M.target_text(t)
-  local j = M.target_json(t)
-  if j.kind == "pr" then return ('{"kind": "pr", "number": %d}'):format(j.number) end
-  if j.kind == "branch" then return ('{"kind": "branch", "branch": %s}'):format((vim.json.encode(j.branch):gsub("\\/", "/"))) end
-  return '{"kind": "changes"}'
-end
-
 local function short(oid) return oid and oid:sub(1, 12) end
 
 --- The prompt for a guide run. ctx = { target (target.json), files (parsed diff),
@@ -65,8 +50,16 @@ function M.prompt(ctx)
     add("</description>")
   end
   add("")
-  add(("Files changed (whole diff: %s):"):format(ctx.diff_path))
-  for _, l in ipairs(ask().files_lines(ctx.files)) do add(l) end
+  add(("Files changed (whole diff: %s) and their diff hunks. A section can name hunk n of a"):format(ctx.diff_path))
+  add('file as "path#n", or "path" for all of its hunks. Ranges are head lines unless marked base:')
+  local context = require("purr.context")
+  for i, f in ipairs(ctx.files) do
+    if i > ask().MAX_FILES then
+      add(("… and %d more (see the diff)"):format(#ctx.files - ask().MAX_FILES))
+      break
+    end
+    add(context.file_line(f))
+  end
   add("")
   add("How to work:")
   add("- Read the whole diff (" .. ctx.diff_path .. ") first; grep it when it is big.")
@@ -76,11 +69,8 @@ function M.prompt(ctx)
   add("  base line numbers come from its hunk headers.")
   add("")
   add("Answer with the guide JSON and nothing else, in one ```json block. purr validates it and shows you")
-  add("the errors, if any. Use exactly:")
-  local fields = { ('"version": 2'), ('"target": ' .. M.target_text(t)) }
-  if t.headOid then table.insert(fields, ('"head": "%s"'):format(t.headOid)) end
-  table.insert(fields, ('"by": "claude %s / :Purr guide"'):format(ctx.model))
-  add("  " .. table.concat(fields, ", "))
+  add("the errors, if any. Leave out version, target and head: purr fills them in. Ids are optional too")
+  add(('(s1, s2… and F1, F2… by default). Set "by" to "claude %s / :Purr guide".'):format(ctx.model))
   add("")
   add("<instructions>")
   add(vim.trim(ctx.instructions))
@@ -186,8 +176,7 @@ function M.stop()
 end
 
 local function write(path, text)
-  vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
-  return vim.fn.writefile(vim.split(text, "\n", { plain = true }), path) == 0
+  return store.write_text(path, text) ~= nil
 end
 
 --- The guide landed: write it, refresh the review where it stands, say so.
@@ -209,11 +198,11 @@ local function judge(r, answer)
   local text = M.extract(answer)
   local g, res
   if text then
-    g, res = require("purr.guide").check_text(s.home, s.target, s.files, text)
+    g, res = require("purr.guide").submit(s.home, s.target, s.files, text)
   else
     res = { errors = { "no guide JSON in the answer (expected one ```json block)" } }
   end
-  if g then return land(r, text, g) end
+  if g then return land(r, require("purr.guide").encode(g), g) end
   if r.attempt == 1 and r.session_id then
     M.log(r, ("%d error%s, asking for a fix: %s"):format(#res.errors, #res.errors == 1 and "" or "s", res.errors[1]))
     notify(("guide: the answer has %d error%s, asking for a fix: %s"):format(#res.errors,

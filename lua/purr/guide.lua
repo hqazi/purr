@@ -338,9 +338,14 @@ end
 --- `files`, reading line counts from git or the working tree. Returns guide
 --- (nil when invalid) and { errors, warnings }.
 function M.check_text(top, t, files, text)
-  local git = require("purr.git")
   local g, derr = M.decode(text)
   if not g then return nil, { errors = { "guide.json: " .. derr }, warnings = {} } end
+  return M.check_guide(top, t, files, g)
+end
+
+--- check_text on a decoded guide `g`.
+function M.check_guide(top, t, files, g)
+  local git = require("purr.git")
   local function line_count(p, side)
     if side == "base" then return git.line_count(top, t.base, p) end
     if t.head then return git.line_count(top, t.headOid or t.head, p) end
@@ -349,6 +354,139 @@ function M.check_text(top, t, files, text)
   end
   local res = M.check(g, { target = t, files = files, line_count = line_count })
   return #res.errors == 0 and g or nil, res
+end
+
+-- Submitting (purr guide, :Purr guide) ------------------------------------------------
+
+--- A guide's `target` for target.json `t`.
+function M.target_of(t)
+  if t.kind == "pr" then return { kind = "pr", number = t.number } end
+  if t.kind == "branch" then return { kind = "branch", branch = t.branch } end
+  return { kind = "changes" }
+end
+
+--- The id of diff hunk `j` of file `f`, as `purr context` prints it: "path#j".
+function M.hunk_id(f, j) return (f.status == "deleted" and f.old_path or f.path) .. "#" .. j end
+
+--- The side and line range a diff hunk covers: its head lines, or its base
+--- lines when it only removes (and in a deleted file).
+function M.hunk_range(f, h)
+  if f.status == "deleted" or h.head.count == 0 then
+    return "base", h.base.start, h.base.start + math.max(h.base.count, 1) - 1
+  end
+  return "head", h.head.start, h.head.start + h.head.count - 1
+end
+
+local LISTS_BY_ID = { sections = "id", findings = "id", files = "path" }
+
+--- Merge guide `part` into guide `base` (pure, both decoded): `sections`,
+--- `findings` and `files` replace the entry with the same id (path) or are
+--- added; `flows` and `decisions` are added; any other field replaces.
+function M.merge(base, part)
+  local out = vim.deepcopy(base)
+  for k, v in pairs(part) do
+    local key = LISTS_BY_ID[k]
+    if (key or k == "flows" or k == "decisions") and is_list(v) and is_list(out[k]) then
+      for _, item in ipairs(v) do
+        local at
+        for i, old in ipairs(key and out[k] or {}) do
+          if is_object(old) and is_object(item) and item[key] ~= nil and old[key] == item[key] then at = i end
+        end
+        if at then out[k][at] = item else table.insert(out[k], item) end
+      end
+    else
+      out[k] = v
+    end
+  end
+  return out
+end
+
+--- Expand the shorthand a submitted guide may use into the guide.json format
+--- (docs/agents.md). Pure. Fills `version`, `target` and `head` (target.json
+--- `t`) when missing; gives sections without an id `s<n>` and findings
+--- without one `F<n>`; and turns a section hunk given as a string, "path#j"
+--- (diff hunk j of the file, numbered as `purr context` prints them) or
+--- "path" (every hunk of the file), into { file, start, end, side }.
+--- Returns the guide (a copy) and a list of errors for references that name
+--- no hunk. Leaves what it does not recognise for M.check to report.
+function M.expand(g, t, files)
+  if not is_object(g) then return g, {} end
+  g = vim.deepcopy(g)
+  local errors = {}
+  if g.version == nil then g.version = 2 end
+  if g.target == nil then g.target = M.target_of(t) end
+  if g.head == nil and t.headOid then g.head = t.headOid end
+  local function fill_ids(items, prefix)
+    local used, n = {}, 0
+    for _, x in ipairs(items) do
+      if is_object(x) and str(x.id) then
+        used[x.id] = true
+        n = math.max(n, tonumber(x.id:match("^" .. prefix .. "(%d+)$")) or 0)
+      end
+    end
+    for _, x in ipairs(items) do
+      if is_object(x) and x.id == nil then
+        repeat n = n + 1 until not used[prefix .. n]
+        x.id = prefix .. n
+      end
+    end
+  end
+  fill_ids(list(g.sections), "s")
+  fill_ids(list(g.findings), "F")
+  local idx = require("purr.git").index(files)
+  for i, sc in ipairs(list(g.sections)) do
+    if is_object(sc) and is_list(sc.hunks) then
+      local hunks = {}
+      for j, h in ipairs(sc.hunks) do
+        if type(h) ~= "string" then
+          table.insert(hunks, h)
+        else
+          local path, n = h:match("^(.-)#(%d+)$")
+          path = path or h
+          local f = idx.head[path] or idx.base[path]
+          local p = join(join(join("sections", i), "hunks"), j)
+          if not f then
+            table.insert(errors, ("%s: %s is not in the diff"):format(p, path))
+          elseif n and not f.hunks[tonumber(n)] then
+            table.insert(errors, ("%s: %s has %d hunk%s, no #%s"):format(p, path, #f.hunks, #f.hunks == 1 and "" or "s", n))
+          else
+            for k, dh in ipairs(f.hunks) do
+              if not n or k == tonumber(n) then
+                local side, s, e = M.hunk_range(f, dh)
+                local file = side == "base" and f.old_path or f.path
+                table.insert(hunks, { file = file, start = s, ["end"] = e, side = side == "base" and "base" or nil })
+              end
+            end
+          end
+        end
+      end
+      sc.hunks = hunks
+    end
+  end
+  return g, errors
+end
+
+--- A guide submitted as JSON `text` (purr guide, :Purr guide) for target `t`
+--- in `top` with diff `files`: decoded, merged into `opts.base` (the current
+--- guide) when given, expanded (M.expand) and checked. Returns the guide to
+--- write (nil when there are errors) and { errors, warnings }.
+function M.submit(top, t, files, text, opts)
+  opts = opts or {}
+  local g, derr = M.decode(text)
+  if not g then return nil, { errors = { derr }, warnings = {} } end
+  if opts.base and is_object(g) then g = M.merge(opts.base, g) end
+  local xerrors
+  g, xerrors = M.expand(g, t, files)
+  local res
+  g, res = M.check_guide(top, t, files, g)
+  res.errors = vim.list_extend(xerrors, res.errors)
+  if #res.errors > 0 then g = nil end
+  return g, res
+end
+
+--- A guide as JSON text, the way purr writes guide.json.
+function M.encode(g)
+  return (vim.json.encode(g):gsub("\\/", "/"))
 end
 
 --- Read `.purr/<key>/guide.json` for target `t` in `top` with diff `files`.

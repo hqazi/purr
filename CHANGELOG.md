@@ -8,6 +8,25 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- An API for agents in `bin/purr`. `purr context` prints the review in a few
+  lines: the target, where the code and the whole diff are, the state of the
+  guide and the comments, and every file changed with its hunks numbered
+  (`path#n`). `purr guide < guide.json` submits a whole guide: purr fills in
+  version, target, head and ids, expands hunk ids into line ranges, checks it
+  and writes `guide.json` only when it has no errors (`--merge` adds to the
+  guide there, `--check` writes nothing). `purr reply <id> <note>` answers a
+  comment and leaves it open. The `purr-guide` and `purr-address` skills and
+  `:Purr guide` use them; `:Purr guide`'s answers may use the same shorthand.
+- A PR shows its discussion on GitHub, read-only: other reviewers' threads
+  as boxes on their lines (a resolved one as a dim line; `<CR>` shows the
+  whole thread, `o` opens it on GitHub), in the panel's comments view, and
+  with the conversation under ON GITHUB in the overview. One `gh api
+  graphql` call on open and `:Purr refresh`, in the background; the last
+  copy is kept in `github.json`. `purr comments --github` gives agents the
+  unresolved threads. `setup({ github = false })` turns it off.
+- An open review watches `.purr/<key>/`: a guide, resolve or reply an agent
+  writes shows up in Neovim without `:Purr refresh`.
+
 - `purr open [target]` opens Neovim with that review from the shell
   (`--print` shows the command it would run).
 - One `prefix` option (default `<localleader>`) for the file keys: bare keys

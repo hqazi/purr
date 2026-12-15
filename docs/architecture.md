@@ -13,12 +13,15 @@ changing anything non-trivial. For the file formats, see
   reads or writes files under `.purr/` and may run `purr`. When purr runs an
   agent itself (a chat, a guide), it hands it everything that would need a
   shell (the diff, the target), so the agent gets read and search tools only.
-- **Files are the contract.** purr owns `review.json` and `comments.md`; a
-  guide producer writes `guide.json`, and every guide goes through the same
-  validation (`guide.check`). purr's own guide run (`:Purr guide`) is one
-  more producer: it writes `guide.json` only after that validation, and
-  `purr validate` and outside producers work as before. Producers never
-  write purr's files.
+- **Files are the contract, the CLI is the way in.** purr owns
+  `review.json` and `comments.md`; `guide.json` is the guide producer's.
+  Agents go through `bin/purr`: `purr context` to learn the review,
+  `purr guide` to submit a guide (one JSON document, checked before it is
+  written), `purr resolve` / `purr reply` to answer comments. Every guide goes
+  through the same submit path (`guide.submit`: merge, expand, check),
+  `:Purr guide` included; a guide written straight to the file is checked on
+  load and by `purr validate`. There is no server: an open session watches
+  `.purr/<key>/` and refreshes when a file changes there.
 - **The real files are the only view.** You review in the buffers you
   already use, with your LSP, explorer and pickers: the diff is drawn over
   them inline, or side by side with the base version.
@@ -60,7 +63,8 @@ lua/purr/init.lua        setup(), defaults, session start/close, :Purr dispatch
 lua/purr/target.lua      parse targets (pure), resolve base/head, gh pr view
 lua/purr/git.lua         diff parsing (pure) + git calls
 lua/purr/store.lua       .purr paths, exclude entry, target/review/threads I/O, the review list
-lua/purr/guide.lua       guide decode + validate (pure), review order, sections, steps
+lua/purr/guide.lua       guide decode + validate (pure), submit (expand shorthand, merge), review order, sections, steps
+lua/purr/context.lua     `purr context`: the review in a few lines for an agent (pure)
 lua/purr/model.lua       viewed marks: file and section hashes, roll-up (pure)
 lua/purr/hl.lua          colour helpers: blend, tint
 lua/purr/overlay.lua     the review view: overlay, side by side, file keys, ]] / [[ / viewed, highlights
@@ -71,6 +75,7 @@ lua/purr/comments.lua    comment model (pure), boxes, floats, comments.md
 lua/purr/ask.lua         chats: prompt, claude args, stream parser (pure), UI
 lua/purr/guidegen.lua    :Purr guide: prompt and JSON extraction (pure), the background claude run
 lua/purr/submit.lua      GitHub review: payload (pure), submit buffer, gh api
+lua/purr/github.lua      a PR's threads and conversation on GitHub: graphql query, parse (pure), the cache
 lua/purr/cli.lua         bin/purr subcommands
 lua/purr/health.lua      :checkhealth purr
 skills/                  Claude Code skills (purr-guide, purr-address); purr-guide/guide.md is
@@ -103,6 +108,16 @@ where you can.
    `review.json`: re-read it, change it, write it, then
    `init.review_changed(review)` redraws the overlay and the panel. Re-reading first keeps
    a `purr resolve` that ran in between.
+5. For a PR, `load` takes the last copy of its GitHub threads
+   (`github.json`) and `init.fetch_github` fetches new ones in the
+   background (on open and `:Purr refresh`), redrawing when they land. The
+   overlay boxes threads like comments (`overlay.place_comments`, kind `"g"`);
+   outdated ones are only listed.
+6. `init.watch` watches `.purr/<key>/` (`vim.uv` fs events) while the
+   session is open. When `guide.json` or `review.json` changes and the new
+   text is neither what the session last saw nor what this Neovim wrote
+   (`store.written`), it came from an agent: `init.refresh` re-diffs and
+   redraws, and a notification says which file changed.
 
 **Viewed marks** store a hash of the file's diff (or, for a section, of its
 hunks), so a file that changes after it was viewed shows as unviewed again.

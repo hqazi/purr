@@ -173,11 +173,22 @@ chat.
                                                                *purr-overview*
 The overview is a dashboard of the whole review in a tab page of its own:
 target header, AI overview, decisions, findings, flows, the sections (TO
-READ / SKIM OR TRUST), the description (folded with a guide) and your open
-comments, laid out in at most 100 columns. <localleader>o or :Purr overview
-switches between it and the review. In it, <CR> on a section, a finding, a
+READ / SKIM OR TRUST), the description (folded with a guide), your open
+comments and, for a PR, ON GITHUB (the unresolved threads and the
+conversation), laid out in at most 100 columns. <localleader>o or
+:Purr overview switches between it and the review. In it, <CR> on a section, a finding, a
 flow step or a comment opens it in the review's code window; q and
 <localleader>o go back; R refreshes. :Purr close closes its tab.
+
+                                                                 *purr-github*
+A PR's review threads on GitHub show next to your comments, read-only. purr
+fetches them and the conversation with one `gh api graphql` call when the PR
+opens and on :Purr refresh, in the background, and keeps the last copy in
+`.purr/pr-<n>/github.json`. An open thread is a box on its line (author,
+replies, first comment), a resolved one a dim line; <CR> on it shows the
+whole thread in a float, where o opens it on GitHub. Outdated threads (their
+code changed since) are listed in the panel and the overview only. Reply and
+resolve on GitHub. `github = false` in setup() turns this off.
 
 ==============================================================================
 4. Commands                                                   *purr-commands*
@@ -233,15 +244,25 @@ flow step or a comment opens it in the review's code window; q and
 Every change rewrites `.purr/<key>/comments.md` with the open comments, for an
 agent to read. The CLI (`bin/purr`, put it on PATH) runs in the checkout:
 
-  purr dir [target]                 print .purr/<key>
+  purr context [target] [--json]    the target, guide and comments, the
+                                    files changed and their hunks (path#n)
+  purr guide [target] [--merge] [--check] < guide.json
+                                    submit a guide: filled in, checked, and
+                                    written only without errors
   purr validate [target]            validate the guide; errors exit 1
-  purr comments [target] [--json]   print the open comments
+  purr comments [target] [--json] [--github]
+                                    print the open comments; --github: a
+                                    PR's unresolved threads on GitHub
+  purr reply <id> <note> [--target t]     answer a comment, leaving it open
   purr resolve <id> [note] [--target t]   resolve a comment with a note
+  purr dir [target]                 print .purr/<key>
   purr clean [target]               remove .purr/<key> and its worktree
   purr open [target]                run `nvim -c "Purr [target]"`: a review
                                     from the shell (`--print` shows it)
 
-A resolved comment shows dimmed with the agent's note under it. The skills in
+A resolved comment shows dimmed with the agent's note under it; a reply shows
+under a comment that stays open. While a review is open purr watches
+`.purr/<key>/`, so a guide or reply an agent writes shows up by itself. The skills in
 `skills/` (`purr-guide`, `purr-address`) drive this from Claude Code; any
 other tool can follow `docs/agents.md` in the purr repository.
 
@@ -253,7 +274,10 @@ diagram, decisions, flows, `sections` (reading order across files, most
 important first, numbered along the request flow), per-file tiers and notes,
 and findings shown inline (p promotes one to your comment, x dismisses it).
 An invalid guide is reported (`path.to.field: message`) and ignored. The
-format is in `docs/agents.md` in the purr repository; check a guide with
+format is in `docs/agents.md` in the purr repository. An agent submits a
+guide with `purr guide < guide.json`, which fills in version, target, head
+and ids, expands hunk ids (`path#n`, as `purr context` lists them) and
+writes the guide only when it is valid; check one written by hand with
 `purr validate`.
 
 :Purr guide [model] writes the guide for the open review: a background
@@ -290,6 +314,7 @@ with the `purr-guide` skill.
     model = "sonnet", strong_model = "opus", claude = "claude",
     guide_model = "opus",                  -- |:Purr-guide|
     guide = "ask",                         -- a PR without a guide: "ask", "auto" or false
+    github = true,                         -- |purr-github|
     worktree = true,                       -- |purr-worktree|
   })
 <
