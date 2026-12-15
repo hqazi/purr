@@ -31,6 +31,8 @@ M.defaults = {
   model = "sonnet",
   strong_model = "opus",
   claude = "claude",
+  -- :Purr guide: the model that writes the guide (any name `claude --model` takes).
+  guide_model = "opus",
 }
 M.config = vim.deepcopy(M.defaults)
 
@@ -38,7 +40,7 @@ M.config = vim.deepcopy(M.defaults)
 M.session = nil
 
 M.subcommands = { "next", "prev", "viewed", "overlay", "layout", "comment", "ask", "overview", "panel", "close",
-  "refresh", "clean", "comments", "submit", "chat", "threads", "collapse", "reviews" }
+  "refresh", "clean", "comments", "submit", "chat", "threads", "collapse", "reviews", "guide" }
 
 function M.setup(opts)
   M.config = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts or {})
@@ -191,6 +193,7 @@ end
 function M.close()
   local tab = M.session and M.session.tab
   require("purr.ask").stop()
+  require("purr.guidegen").stop()
   require("purr.overlay").stop()
   require("purr.panel").close()
   M.session = nil
@@ -278,7 +281,7 @@ function M.comments()
 end
 
 local needs_session = { next = true, prev = true, viewed = true, overlay = true, comment = true, layout = true,
-  panel = true, overview = true, ask = true, chat = true, threads = true, collapse = true }
+  panel = true, overview = true, ask = true, chat = true, threads = true, collapse = true, guide = true }
 
 --- :Purr dispatch on its words; `o` = the user command's opts (range, bang).
 function M.command(words, o)
@@ -328,6 +331,8 @@ function M.command(words, o)
     return require("purr.ask").list()
   elseif sub == "collapse" then
     return ov.collapse(o.bang)
+  elseif sub == "guide" then
+    return require("purr.guidegen").start(words[2])
   elseif vim.tbl_contains(M.subcommands, sub) then
     return notify(":Purr " .. sub .. " is not built yet", vim.log.levels.WARN)
   end
@@ -335,11 +340,12 @@ function M.command(words, o)
 end
 
 --- Completion: subcommands, --base, local branches; panel views after
---- `panel`, layouts after `layout`.
+--- `panel`, layouts after `layout`, models after `guide`.
 function M.complete(lead, line)
   local function starting(items) return vim.tbl_filter(function(i) return i:find(lead, 1, true) == 1 end, items) end
   if line and line:match("Purr!?%s+panel%s+%S*$") then return starting(require("purr.panel").views) end
   if line and line:match("Purr!?%s+layout%s+%S*$") then return starting(require("purr.overlay").layouts) end
+  if line and line:match("Purr!?%s+guide%s+%S*$") then return starting(require("purr.guidegen").MODELS) end
   local items = vim.list_extend({ "--base" }, M.subcommands)
   local out = git.run({ "for-each-ref", "--format=%(refname:short)", "refs/heads" }, vim.fn.getcwd())
   for b in (out or ""):gmatch("[^\n]+") do table.insert(items, b) end

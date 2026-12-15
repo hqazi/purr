@@ -192,16 +192,17 @@ function M.prompt(ctx)
 end
 
 --- The `claude` command line. opts: { model, resume = session id | nil, cmd?,
---- add_dir? (a directory outside the working one the agent may read) }.
---- The prompt goes on stdin.
+--- add_dir? (a directory outside the working one the agent may read),
+--- max_turns? (default MAX_TURNS), rules? (the system prompt addition, default
+--- RULES) }. The prompt goes on stdin. guidegen.lua runs guides with it too.
 function M.args(opts)
   local a = { opts.cmd or "claude", "-p",
     "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-    "--model", opts.model, "--max-turns", tostring(M.MAX_TURNS),
+    "--model", opts.model, "--max-turns", tostring(opts.max_turns or M.MAX_TURNS),
     -- read-only tools; user settings only (no hooks or MCP from the checkout's
     -- .claude/ or .mcp.json); no MCP servers at all; no skills or commands
     "--tools", M.TOOLS, "--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands",
-    "--append-system-prompt", M.RULES }
+    "--append-system-prompt", opts.rules or M.RULES }
   if opts.add_dir then vim.list_extend(a, { "--add-dir", opts.add_dir }) end
   if opts.resume then vim.list_extend(a, { "--resume", opts.resume }) end
   return a

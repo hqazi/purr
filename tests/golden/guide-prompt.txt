@@ -1,0 +1,29 @@
+Write a reading guide for purr for this change.
+
+Under review: Branch feature/notebook-members against main
+Base: main (37d25747aacc) → head: the working tree of feature/notebook-members
+
+Files changed (whole diff: .purr/branch-feature-notebook-members/diff.patch):
+- app/authz.py (added, +11 -0)
+- app/generated/api_types.py (modified, +0 -2)
+- app/handlers/notebooks.py (modified, +7 -6)
+- app/legacy_acl.py (deleted, +0 -8)
+- app/repo/notebooks.py (modified, +15 -0)
+- docs/api.md → docs/notebooks.md (renamed, +4 -4)
+- migrations/0007_notebook_members.sql (added, +13 -0)
+- tests/test_notebooks_authz.py (added, +33 -0)
+
+How to work:
+- Read the whole diff (.purr/branch-feature-notebook-members/diff.patch) first; grep it when it is big.
+- Then read the changed files in the current directory around the hunks, and the callers, callees and
+  tests outside the diff where it matters. They are the head version; line numbers are those of the
+  head files. The base version is not on disk: the diff's removed lines are all you have of it, and
+  base line numbers come from its hunk headers.
+
+Answer with the guide JSON and nothing else, in one ```json block. purr validates it and shows you
+the errors, if any. Use exactly:
+  "version": 2, "target": {"kind": "branch", "branch": "feature/notebook-members"}, "by": "claude opus / :Purr guide"
+
+<instructions>
+[skills/purr-guide/guide.md]
+</instructions>
