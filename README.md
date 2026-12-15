@@ -263,12 +263,16 @@ purr open [target]                open Neovim with that review (`--print` shows 
   Neovim: a background `claude -p` run (`guide_model`, `opus` by default;
   `:Purr guide sonnet` for another) with read and search tools only. purr
   gives it the target, the files changed and the whole diff, so it needs no
-  `git`, `gh` or shell. You keep reviewing meanwhile; the panel's status line
-  shows what it reads. purr validates the answer, asks once for a fix if it
+  `git`, `gh` or shell. You keep reviewing meanwhile. A **progress window**
+  opens on the right (under the panel when it shows): a spinner, the model and
+  the time so far, then a timestamped log of each file it reads, each search,
+  what it says between steps, and the outcome. `q` hides it (the guide keeps
+  going) and `:Purr guide` shows it again. The panel's status line shows the
+  current step too. purr validates the answer, asks once for a fix if it
   has errors, then writes `guide.json` and redraws the panel and the boxes
   without moving your cursor. An answer that still fails is kept in
-  `guide.rejected.json`. `:Purr guide` again while one runs shows its model,
-  what it is doing and for how long, and offers to stop it; `:Purr close`
+  `guide.rejected.json`. `:Purr guide` while one runs shows the progress
+  window; with the window already showing, it offers to stop the guide; `:Purr close`
   stops it. For progress in your own statusline (the overview tab has no
   panel), `require("purr.guidegen").status()` returns the same text, or nil
   when no guide is being written. A PR opened without a guide offers one

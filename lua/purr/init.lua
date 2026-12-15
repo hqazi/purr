@@ -263,7 +263,7 @@ end
 function M.close()
   local tab = M.session and M.session.tab
   require("purr.ask").stop()
-  require("purr.guidegen").stop()
+  require("purr.guidegen").close()
   require("purr.overlay").stop()
   require("purr.panel").close()
   M.session = nil

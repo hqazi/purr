@@ -23,9 +23,10 @@ follow [Semantic Versioning](https://semver.org/).
   changed and the whole diff, so it needs no `gh`, `git` or shell
   permissions. The answer is validated, sent back once with its errors, and
   written to `guide.json` (a rejected one to `guide.rejected.json`). The
-  panel's status line shows its progress, as does `:Purr guide` again while
-  it runs (before offering to stop it), and `require("purr.guidegen").status()`
-  for your own statusline.
+  progress shows in a window on the right (`q` hides it, `:Purr guide` shows
+  it again): the time so far and a log of each file read, each search, what
+  Claude says between steps and the outcome. The panel's status line and
+  `require("purr.guidegen").status()` show the current step.
 
 - A PR or branch that isn't checked out opens in a throwaway git worktree
   (`.purr/<key>/wt`), in a tab page of its own whose directory is the
