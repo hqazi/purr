@@ -224,7 +224,7 @@ describe("real files", function()
     vim.cmd("Purr collapse")
     local v = virt_at(0, 19)
     assert.equal(1, #v)
-    assert.matches("^▸ c1 · note  Check", v[1])
+    assert.matches("^▎ ▸ c1 · note  Check", v[1])
     -- on the line under the box: still that box
     vim.api.nvim_win_set_cursor(0, { 21, 0 })
     vim.cmd("Purr collapse")
@@ -239,9 +239,9 @@ describe("real files", function()
         if t:find("c3", 1, true) then return t end
       end
     end
-    assert.matches("^╭─ you · note", box_at(11), "the others stay open")
+    assert.matches("^▎ you · note", box_at(11), "the others stay open")
     vim.cmd("Purr collapse!")
-    assert.matches("^▸ c3 · note  A third", box_at(11))
+    assert.matches("^▎ ▸ c3 · note  A third", box_at(11))
     vim.cmd("Purr collapse!")
     assert.truthy(#virt_at(0, 19) > 1, "expanded again")
   end)

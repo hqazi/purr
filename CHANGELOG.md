@@ -22,6 +22,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Comment, finding and section boxes are a coloured bar on the left over a
+  faint background instead of a drawn border: the bar follows the finding's
+  severity or the comment's type, the background is that colour mixed 10%
+  into `Normal` (`PurrFindingBg_*`, `PurrCommentBg_*`, `PurrSectionBg`).
+  `PurrCommentBorder` and `PurrFindingBorder` are gone.
+
 - Diff tints are mixed from the theme's `Added` / `Removed` / `Changed`
   colours (18% over `Normal`, words 35%), so they show in themes whose
   `DiffAdd` is faint. Tinted lines tint their number too (`PurrAddedNr`,

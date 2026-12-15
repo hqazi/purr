@@ -159,14 +159,37 @@ function M.file_list(review, findings, path, width)
   return o
 end
 
---- One collapsed box line: "▸ <head>  <text>", cut to `width`.
+--- One collapsed box line: "▎ ▸ <head>  <text>", the bar in the box's colour, cut to `width`.
 local function folded(head, head_hl, text, width)
   local h = "▸ " .. head
-  local room = width - vim.fn.strdisplaywidth(h) - 2
+  local room = width - vim.fn.strdisplaywidth(h) - 4
   local first = vim.split(text or "", "\n", { plain = true })[1] or ""
   if room < 2 then first = ""
   elseif vim.fn.strdisplaywidth(first) > room then first = vim.fn.strcharpart(first, 0, room - 1):gsub("%s+$", "") .. "…" end
-  return { { { " ", "Normal" }, { h, head_hl }, { "  " .. first, "PurrCommentDim" } } }
+  return { { { " ", "Normal" }, { "▎", head_hl }, { " " .. h, head_hl }, { "  " .. first, "PurrCommentDim" } } }
+end
+
+--- A box drawn as a coloured bar `▎` on the left and a tinted background,
+--- `width` columns wide: returns the (virtual) lines table and `head(label,
+--- label_hl, right)` / `row(text, hl)` to append the head row and body rows.
+--- `bar` is the box's colour group, `bg` its background group.
+local function bar_box(width, bar, bg)
+  local indent = { " ", "Normal" }
+  local inner = width - 4
+  local out = {}
+  local function groups(g) return g and { g, bg } or bg end
+  local function row(text, group)
+    local pad = (" "):rep(math.max(0, inner - vim.fn.strdisplaywidth(text)))
+    table.insert(out, { indent, { "▎", bar }, { " " .. text .. pad .. " ", groups(group) } })
+  end
+  local function head(label, label_hl, right)
+    local fill = (" "):rep(math.max(1, inner - vim.fn.strdisplaywidth(label) - vim.fn.strdisplaywidth(right or "")))
+    local line = { indent, { "▎", bar }, { " " .. label, groups(label_hl) }, { fill, bg } }
+    if right then table.insert(line, { right, groups("PurrCommentDim") }) end
+    table.insert(line, { " ", bg })
+    table.insert(out, line)
+  end
+  return out, head, row
 end
 
 --- The virtual lines of a comment box `width` columns wide:
@@ -174,7 +197,6 @@ end
 --- `collapsed`: one line, "▸ id · type  first line of the body".
 function M.box(c, width, collapsed)
   local indent = { " ", "Normal" }
-  local function pad(s, w) return s .. (" "):rep(math.max(0, w - vim.fn.strdisplaywidth(s))) end
   local loc = c.fileLevel and " · file" or ""
   if collapsed and c.status ~= "resolved" then
     return folded(("%s · %s%s"):format(c.id, c.type, loc), "PurrCommentType_" .. c.type, c.body, width)
@@ -190,22 +212,14 @@ function M.box(c, width, collapsed)
     return out
   end
   local inner = width - 4
-  local title = (" you · %s%s "):format(c.type, loc)
-  local id = " " .. c.id .. " "
-  local fill = width - 3 - vim.fn.strdisplaywidth(title) - #id
-  local out = { { indent, { "╭─", "PurrCommentBorder" }, { title, "PurrCommentType_" .. c.type },
-    { ("─"):rep(math.max(fill, 1)), "PurrCommentBorder" }, { id, "PurrCommentBorder" }, { "╮", "PurrCommentBorder" } } }
+  local out, head, row = bar_box(width, "PurrCommentType_" .. c.type, "PurrCommentBg_" .. c.type)
+  head(("you · %s%s"):format(c.type, loc), "PurrCommentType_" .. c.type, c.id)
   local body = M.wrap(c.body, inner)
   if #body > 6 then body = { unpack(body, 1, 6) }; body[6] = vim.fn.strcharpart(body[6], 0, inner - 1) .. "…" end
-  for _, l in ipairs(body) do
-    table.insert(out, { indent, { "│ ", "PurrCommentBorder" }, { pad(l, inner), "PurrCommentBody" }, { " │", "PurrCommentBorder" } })
-  end
+  for _, l in ipairs(body) do row(l, "PurrCommentBody") end
   if c.reply then
-    for _, l in ipairs(M.wrap("↳ " .. c.reply, inner)) do
-      table.insert(out, { indent, { "│ ", "PurrCommentBorder" }, { pad(l, inner), "PurrCommentReply" }, { " │", "PurrCommentBorder" } })
-    end
+    for _, l in ipairs(M.wrap("↳ " .. c.reply, inner)) do row(l, "PurrCommentReply") end
   end
-  table.insert(out, { indent, { "╰" .. ("─"):rep(width - 2) .. "╯", "PurrCommentBorder" } })
   return out
 end
 
@@ -214,7 +228,6 @@ end
 --- `collapsed`: one line, "▸ AI id · severity  title".
 function M.finding_box(f, width, state, collapsed)
   local indent = { " ", "Normal" }
-  local function pad(s, w) return s .. (" "):rep(math.max(0, w - vim.fn.strdisplaywidth(s))) end
   if collapsed and state == "open" then
     return folded(("AI %s · %s"):format(f.id, f.severity), "PurrFinding_" .. f.severity, f.title, width)
   end
@@ -225,14 +238,9 @@ function M.finding_box(f, width, state, collapsed)
     return { { indent, { t, "PurrFindingDim" } } }
   end
   local inner = width - 4
-  local title = (" AI %s · %s%s "):format(f.id, f.severity, f.confidence == "suspected" and " · suspected" or "")
-  local fill = width - 3 - vim.fn.strdisplaywidth(title)
-  local border = "PurrFindingBorder"
-  local out = { { indent, { "┏━", border }, { title, "PurrFinding_" .. f.severity },
-    { ("━"):rep(math.max(fill, 1)), border }, { "┓", border } } }
-  local function row(text, group)
-    table.insert(out, { indent, { "┃ ", border }, { pad(text, inner), group }, { " ┃", border } })
-  end
+  local out, head, row = bar_box(width, "PurrFinding_" .. f.severity, "PurrFindingBg_" .. f.severity)
+  head(("AI %s · %s%s"):format(f.id, f.severity, f.confidence == "suspected" and " · suspected" or ""),
+    "PurrFinding_" .. f.severity)
   for _, l in ipairs(M.wrap(f.title, inner)) do row(l, "PurrFindingTitle") end
   local body = M.wrap(f.body, inner)
   if #body > 6 then body = { unpack(body, 1, 6) }; body[6] = vim.fn.strcharpart(body[6], 0, inner - 1) .. "…" end
@@ -245,7 +253,6 @@ function M.finding_box(f, width, state, collapsed)
       row(l, "PurrFindingSuggestion")
     end
   end
-  table.insert(out, { indent, { "┗" .. ("━"):rep(width - 2) .. "┛", border } })
   return out
 end
 
@@ -264,26 +271,18 @@ function M.summary_lines(e, width)
 end
 
 --- The virtual lines of guide section `sec`'s box (above its hunk in a real
---- file), shaped like a finding box: "§ n · tier · tags" on the top border,
---- the title, the why bullets and the check inside. `collapsed`: one line,
+--- file), shaped like a finding box: "§ n · tier · tags" as its head row,
+--- then the title, the why bullets and the check. `collapsed`: one line,
 --- "▸ § n · tier  title".
 function M.section_box(sec, width, collapsed)
-  local indent = { " ", "Normal" }
-  local function pad(s, w) return s .. (" "):rep(math.max(0, w - vim.fn.strdisplaywidth(s))) end
-  local head = table.concat(vim.list_extend({ "§ " .. (sec.n or sec.id), sec.tier }, sec.tags or {}), " · ")
+  local head_text = table.concat(vim.list_extend({ "§ " .. (sec.n or sec.id), sec.tier }, sec.tags or {}), " · ")
   if collapsed then
     return folded(table.concat({ "§ " .. (sec.n or sec.id), sec.tier }, " · "), "PurrSectionTitle", sec.title, width)
   end
   local inner = width - 4
-  local border = "PurrSectionBorder"
-  local title = " " .. head .. " "
-  if vim.fn.strdisplaywidth(title) > width - 4 then title = vim.fn.strcharpart(title, 0, width - 6) .. "… " end
-  local fill = width - 3 - vim.fn.strdisplaywidth(title)
-  local out = { { indent, { "╭─", border }, { title, "PurrSectionTitle" }, { ("─"):rep(math.max(fill, 1)), border },
-    { "╮", border } } }
-  local function row(text, group)
-    table.insert(out, { indent, { "│ ", border }, { pad(text, inner), group }, { " │", border } })
-  end
+  local out, head, row = bar_box(width, "PurrSectionBorder", "PurrSectionBg")
+  if vim.fn.strdisplaywidth(head_text) > inner then head_text = vim.fn.strcharpart(head_text, 0, inner - 1) .. "…" end
+  head(head_text, "PurrSectionTitle")
   for _, l in ipairs(M.wrap(sec.title, inner)) do row(l, "PurrFindingTitle") end
   for _, w in ipairs(sec.why or {}) do
     for k, l in ipairs(M.wrap(w, inner - 2)) do row((k == 1 and "• " or "  ") .. l, "PurrSectionWhy") end
@@ -291,7 +290,6 @@ function M.section_box(sec, width, collapsed)
   if sec.check then
     for k, l in ipairs(M.wrap(sec.check, inner - 2)) do row((k == 1 and "? " or "  ") .. l, "PurrSectionCheck") end
   end
-  table.insert(out, { indent, { "╰" .. ("─"):rep(width - 2) .. "╯", border } })
   return out
 end
 
@@ -327,7 +325,6 @@ local function notify(msg, level) require("purr").notify(msg, level) end
 
 function M.set_hl()
   local function set(name, link) vim.api.nvim_set_hl(0, name, { link = link, default = true }) end
-  set("PurrCommentBorder", "FloatBorder")
   set("PurrCommentBody", "Normal")
   set("PurrCommentDim", "Comment")
   set("PurrCommentReply", "Comment")
@@ -336,7 +333,6 @@ function M.set_hl()
   set("PurrCommentType_question", "DiagnosticInfo")
   set("PurrCommentType_note", "DiagnosticHint")
   set("PurrCommentType_praise", "DiagnosticOk")
-  set("PurrFindingBorder", "DiagnosticInfo")
   set("PurrFindingTitle", "Bold")
   set("PurrFindingSuggestion", "DiagnosticOk")
   set("PurrFindingDim", "Comment")
@@ -348,7 +344,20 @@ function M.set_hl()
   set("PurrGuideCheck", "DiagnosticInfo")
   set("PurrSectionBorder", "DiagnosticInfo")
   set("PurrSectionTitle", "Title")
+  -- the background of each box: its colour mixed into Normal (about 10%)
+  local hl = require("purr.hl")
+  local function bg(name, from)
+    vim.api.nvim_set_hl(0, name, { bg = hl.tint(hl.first("fg", { from }), 0.10), default = true })
+  end
+  for _, t in ipairs(M.types) do bg("PurrCommentBg_" .. t, "PurrCommentType_" .. t) end
+  for _, sev in ipairs({ "required", "optional", "nit" }) do bg("PurrFindingBg_" .. sev, "PurrFinding_" .. sev) end
+  bg("PurrSectionBg", "PurrSectionBorder")
 end
+
+vim.api.nvim_create_autocmd("ColorScheme", {
+  group = vim.api.nvim_create_augroup("purr.comments.hl", {}),
+  callback = function() M.set_hl() end,
+})
 
 local function guide() return require("purr.guide") end
 
