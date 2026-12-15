@@ -12,6 +12,7 @@ usage: purr dir [target]                 print .purr/<key> (creates nothing)
        purr comments [target] [--json]  print the open comments (markdown, or JSON)
        purr resolve <id> [note] [--target t]  mark a comment resolved with a note
        purr clean [target]               remove .purr/<key>
+       purr open [target]                open Neovim with that review (the plugin must be installed)
 
 [target] is what :Purr takes: nothing (uncommitted changes, or the current
 branch when the tree is clean), a branch, or a PR (123, #123,

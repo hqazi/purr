@@ -9,4 +9,20 @@ if ! command -v nvim >/dev/null 2>&1; then
   echo "purr: Neovim (nvim >= 0.10) is required" >&2
   exit 1
 fi
-exec nvim --clean -l "$root/lua/purr/cli.lua" "$@"
+case "${1:-}" in
+  open)
+    # purr open [target]: Neovim with the review open (the plugin must be installed).
+    # --print shows the command instead of running it.
+    shift
+    print=
+    if [ "${1:-}" = "--print" ]; then print=1; shift; fi
+    if [ -n "$print" ]; then
+      printf 'nvim -c "Purr %s"\n' "$*"
+    else
+      exec nvim -c "Purr $*"
+    fi
+    ;;
+  *)
+    exec nvim --clean -l "$root/lua/purr/cli.lua" "$@"
+    ;;
+esac

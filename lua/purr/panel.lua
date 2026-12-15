@@ -142,6 +142,14 @@ local function comment_enter()
   ov().open_file(cv.file, line, true)
 end
 
+--- `g?` (file_keys.help) on a panel buffer: the list of purr's keys.
+function M.map_help(buf)
+  local lhs = purr().resolve_keys(purr().config).help
+  if lhs ~= "" then
+    vim.keymap.set("n", lhs, function() ov().help() end, { buffer = buf, nowait = true, desc = "purr: the keys" })
+  end
+end
+
 local function new_buf(view)
   local s = M.state.pst.session
   local buf = vim.api.nvim_create_buf(false, true)
@@ -151,6 +159,7 @@ local function new_buf(view)
   map("R", function() purr().command({ "refresh" }) end, "refresh")
   if view == "overview" then require("purr.overview").map_keys(buf); return buf end
   map("<Tab>", M.cycle, "next panel view")
+  M.map_help(buf)
   map("q", M.hide, "hide the panel")
   if view == "files" then map("<CR>", select, "open the file") end
   if view == "comments" then map("<CR>", comment_enter, "go to the comment") end
@@ -161,7 +170,7 @@ end
 --- The chat view before the first chat: what it is and the keys that start
 --- one. Returns lines, { { line, start, end, group } }.
 function M.chat_lines()
-  local fk = purr().config.file_keys
+  local fk = purr().resolve_keys(purr().config)
   local lines = { "Chat with Claude", "",
     "  Ask about a line or a selection. The", "  answer streams here; follow-ups keep", "  the context.", "" }
   local hls = { { 0, 0, #lines[1], "PurrChatTitle" } }
@@ -230,7 +239,7 @@ function M.render_comments()
     local head = { f.path, #o.lines == 0 and "No comments on this file yet" or ("%d open"):format(o.open), "" }
     lines, hls = vim.list_extend(head, o.lines), { { 0, 0, #f.path, "PurrPanelTitle" }, { 1, 0, #head[2], "PurrPanelDim" } }
     if #o.lines == 0 then
-      local fk = purr().config.file_keys
+      local fk = purr().resolve_keys(purr().config)
       vim.list_extend(lines, { ("  %s  comment on the line or selection"):format(fk.comment),
         ("  %s  comment on the file"):format(fk.comment_file) })
       table.insert(hls, { 3, 0, #lines[4], "PurrPanelDim" })

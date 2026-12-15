@@ -57,16 +57,86 @@ function M.key(top, spec)
   return store.key({ kind = "branch", branch = b })
 end
 
-local function gh_pr(top, spec)
-  local args = { "gh", "pr", "view", tostring(spec.number), "--json",
-    "number,title,body,url,author,baseRefName,headRefName,headRefOid,state" }
-  if spec.repo then vim.list_extend(args, { "--repo", spec.repo }) end
+--- Run `gh <args>` in `top` and decode its JSON: the value, or nil and an error
+--- ("gh is needed …" when it can't run, else "gh <what>: <stderr>").
+local function gh_json(top, args, what)
+  table.insert(args, 1, "gh")
   local ok, res = pcall(function() return vim.system(args, { cwd = top, text = true }):wait() end)
   if not ok then return nil, "gh is needed for PR targets: " .. tostring(res) end
-  if res.code ~= 0 then return nil, "gh pr view: " .. vim.trim(res.stderr or "") end
-  local dok, pr = pcall(vim.json.decode, res.stdout)
-  if not dok or type(pr) ~= "table" then return nil, "gh pr view: unreadable output" end
-  return pr
+  if res.code ~= 0 then return nil, "gh " .. what .. ": " .. vim.trim(res.stderr or "") end
+  local dok, out = pcall(vim.json.decode, res.stdout)
+  if not dok or type(out) ~= "table" then return nil, "gh " .. what .. ": unreadable output" end
+  return out
+end
+
+local function gh_pr(top, spec)
+  local args = { "pr", "view", tostring(spec.number), "--json",
+    "number,title,body,url,author,baseRefName,headRefName,headRefOid,state" }
+  if spec.repo then vim.list_extend(args, { "--repo", spec.repo }) end
+  return gh_json(top, args, "pr view")
+end
+
+local PR_FIELDS = "number,title,author,headRefName,isDraft,updatedAt,reviewDecision"
+
+--- The open PRs to pick from, in `top`'s repository: { { label, prs }, … } with
+--- the ones that wait for your review first, then your own. Or nil and an error.
+function M.pr_list(top)
+  local groups = {}
+  for _, g in ipairs({ { "review requested", "--search", "review-requested:@me" },
+    { "yours", "--author", "@me" } }) do
+    local args = { "pr", "list", "--json", PR_FIELDS }
+    vim.list_extend(args, { unpack(g, 2) })
+    local prs, err = gh_json(top, args, "pr list")
+    if not prs then return nil, err end
+    table.insert(groups, { label = g[1], prs = prs })
+  end
+  return groups
+end
+
+--- Days since 1970-01-01 of a civil date (no time zones involved).
+local function days(y, m, d)
+  y = m <= 2 and y - 1 or y
+  local era = math.floor(y / 400)
+  local yoe = y - era * 400
+  local doy = math.floor((153 * (m + (m > 2 and -3 or 9)) + 2) / 5) + d - 1
+  return era * 146097 + yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy - 719468
+end
+
+--- "2d" for an ISO 8601 UTC time `iso` seen at epoch second `now` (pure).
+function M.age(iso, now)
+  local y, mo, d, h, mi, sec = tostring(iso or ""):match("^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
+  if not y then return "" end
+  local t = days(tonumber(y), tonumber(mo), tonumber(d)) * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(sec)
+  local secs = math.max(0, now - t)
+  if secs < 3600 then return math.max(1, math.floor(secs / 60)) .. "m" end
+  if secs < 86400 then return math.floor(secs / 3600) .. "h" end
+  if secs < 86400 * 60 then return math.floor(secs / 86400) .. "d" end
+  return math.floor(secs / (86400 * 30)) .. "mo"
+end
+
+--- Picker rows for `groups` (from `pr_list`), pure: { { number, text }, … } in
+--- group order, a PR in two groups once. `opts.now` is the epoch second (default now)
+--- and `opts.open` maps a PR number to its open comments in `.purr/`.
+function M.pr_rows(groups, opts)
+  opts = opts or {}
+  local now = opts.now or os.time()
+  local rows, seen = {}, {}
+  for _, g in ipairs(groups) do
+    for _, pr in ipairs(g.prs) do
+      if pr.number and not seen[pr.number] then
+        seen[pr.number] = true
+        local author = type(pr.author) == "table" and pr.author.login or pr.author
+        local parts = { author, M.age(pr.updatedAt, now) }
+        if pr.isDraft then table.insert(parts, 2, "draft") end
+        local open = opts.open and opts.open[pr.number]
+        if open then table.insert(parts, ("%d open comment%s"):format(open, open == 1 and "" or "s")) end
+        parts = vim.tbl_filter(function(p) return p and p ~= "" end, parts)
+        table.insert(rows, { number = pr.number,
+          text = ("#%d  %s  · %s"):format(pr.number, pr.title or "", table.concat(parts, " · ")) })
+      end
+    end
+  end
+  return rows
 end
 
 local function merge_base(top, base_ref, head)

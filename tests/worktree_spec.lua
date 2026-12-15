@@ -88,22 +88,33 @@ describe(":Purr reviews", function()
     end
     cb(nil)
   end
-  vim.fn.confirm = function() return 1 end
+  local confirmed = {}
+  local answer = 1
+  vim.fn.confirm = function(msg) table.insert(confirmed, msg); return answer end
   vim.cmd("Purr close")
   local feature_label = feature .. " · 0 open comments · worktree"
 
-  it("lists the reviews and opens one again in its worktree", function()
-    shown, picks = {}, { feature_label, "Open" }
+  it("lists the reviews and opens the chosen one in its worktree, in one step", function()
+    shown, picks = {}, { feature_label }
     vim.cmd("Purr reviews")
-    assert.equal({ feature_label }, shown[1])
-    assert.equal({ "Open", "Remove" }, shown[2])
+    assert.equal({ { feature_label } }, shown)
     assert.equal({ key, wt }, { purr.session.target.key, purr.session.top })
     assert.equal(wt, vim.fn.getcwd(-1, 0))
   end)
 
-  it("removes the open review: closed, worktree, buffers and state gone", function()
-    picks = { feature_label, "Remove" }
-    vim.cmd("Purr reviews")
+  it("reviews! keeps the review when the confirm says no", function()
+    answer, confirmed = 2, {}
+    picks = { feature_label }
+    vim.cmd("Purr reviews!")
+    answer = 1
+    assert.matches("^Remove the review " .. vim.pesc(key), confirmed[1])
+    assert.equal(key, purr.session.target.key)
+    assert.equal(1, vim.fn.isdirectory(dir .. "/.purr/" .. key))
+  end)
+
+  it("reviews! removes the open review: closed, worktree, buffers and state gone", function()
+    picks = { feature_label }
+    vim.cmd("Purr reviews!")
     assert.equal(nil, purr.session)
     assert.equal(1, #vim.api.nvim_list_tabpages())
     assert.equal(0, vim.fn.isdirectory(dir .. "/.purr/" .. key))

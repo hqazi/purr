@@ -128,7 +128,7 @@ review in the main checkout. `store.home(top)` maps a worktree back to its
 `init.open` gives a worktree review a tab page with `:tcd` to the worktree
 (`session.tab`); `:Purr close` closes it. The chat runs in the worktree with
 `--add-dir` on `.purr/<key>/` for the diff. `store.clean` (`:Purr clean`,
-`:Purr reviews` → Remove, `purr clean`) runs `git worktree remove --force`
+`:Purr reviews!`, `purr clean`) runs `git worktree remove --force`
 and `prune` before deleting the directory. A PR head that isn't local is
 fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
 
@@ -149,6 +149,10 @@ fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
 - **Keys** are buffer-local on changed files (`map_keys` on `BufWinEnter`),
   removed from every buffer on `:Purr close`. A buffer-local mapping they
   shadow (a filetype's `]]`) is saved and put back then.
+  `init.resolve_keys` (pure) turns `file_keys` and `prefix` into the keys
+  actually mapped; read keys only through it. `g?` (`overlay.help`) lists
+  them from `overlay.key_desc`. The bare `<Tab>` in the panel and chat is
+  not a file key and never moves with the prefix.
 - **The diff off** (`:Purr overlay`) keeps `overlay.change_marks` (pure):
   added lines `PurrAdded`, lines in a run that also removes lines
   `PurrChanged`, a sign before a pure removal. `]]` / `[[` stop at the first
