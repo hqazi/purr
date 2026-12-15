@@ -304,10 +304,6 @@ describe("chat in real files", function()
     -- with the usage and a blank line above each turn, the question tinted, the tool line dim
     assert.equal("%#PurrChatTitle#T1 · app/handlers/notebooks.py:26-29", vim.wo[panel.win()].winbar)
     local d = chat_marks("purr.chat")
-    assert.equal({ 0, "26 │ @route(\"GET\", \"/notebooks/search\")" }, { d[1].row, d[1].virt_text })
-    assert.equal(table.concat({ "27 │ def search_notebooks(request, repo: NotebookRepo, q: str):",
-      "28 │     notebooks = repo.search(team_id=request.team_id, text=q)",
-      "29 │     return NotebookList(items=[NotebookOut.from_row(n) for n in notebooks])" }, "\n"), d[1].virt_lines)
     local function at(row, field)
       local v = {}
       for _, m in ipairs(d) do if m.row == row and m[field] then table.insert(v, m[field]) end end
@@ -317,7 +313,13 @@ describe("chat in real files", function()
       { at(1, "virt_text"), at(3, "virt_text") })
     assert.equal({ { "PurrChatYouBg" }, { "PurrChatYouBg" }, {} },
       { at(1, "line_hl_group"), at(2, "line_hl_group"), at(3, "line_hl_group") })
-    assert.equal({ { " " }, { " " }, { "PurrChatDim" } }, { at(1, "virt_lines"), at(3, "virt_lines"), at(4, "hl_group") })
+    assert.equal({ { table.concat({ "26 │ @route(\"GET\", \"/notebooks/search\")",
+      "27 │ def search_notebooks(request, repo: NotebookRepo, q: str):",
+      "28 │     notebooks = repo.search(team_id=request.team_id, text=q)",
+      "29 │     return NotebookList(items=[NotebookOut.from_row(n) for n in notebooks])", " " }, "\n") }, { true } },
+      { at(1, "virt_lines"), at(1, "above") })
+    assert.equal({ {}, { " " }, { true }, { "PurrChatDim" } },
+      { at(0, "virt_lines"), at(3, "virt_lines"), at(3, "above"), at(4, "hl_group") })
     assert.truthy(vim.api.nvim_get_hl(0, { name = "PurrChatYouBg" }).bg or vim.api.nvim_get_hl(0, { name = "PurrChatYouBg" }).link)
     assert.equal({}, live())
     assert.equal({ "" }, input())

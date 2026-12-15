@@ -770,20 +770,22 @@ local function decorate(b, t)
   vim.api.nvim_buf_clear_namespace(b, hl_ns, 0, -1)
   title_bar(b, t)
   local lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
-  -- the anchored code on the empty first line (virtual lines above a buffer's
-  -- first line only show when scrolled past it, so it hangs from that line)
-  local snippet = snippet_lines(t)
-  if snippet then
-    vim.api.nvim_buf_set_extmark(b, hl_ns, 0, 0, { virt_text = snippet[1], virt_text_pos = "inline",
-      virt_lines = #snippet > 1 and vim.list_slice(snippet, 2) or nil })
-  end
+  -- The anchored code goes above the first turn, which follows an empty first
+  -- line: virtual lines above a buffer's first line only show once scrolled
+  -- past it. Hanging it below that empty line instead made Neovim 0.13
+  -- segfault in decor_virt_lines when a chat window's cursor moved (with the
+  -- turns' gaps drawn too), so every block of virtual lines here sits above a header.
+  local snippet = snippet_lines(t) or {}
+  table.insert(snippet, GAP[1])
   for _, d in ipairs(M.decorations(lines, t)) do
     local line = lines[d.row + 1]
     if d.kind == "you" or d.kind == "claude" then
       local o = { virt_text_pos = "overlay", virt_text = header_chunks(d, line), hl_mode = "combine",
         line_hl_group = d.kind == "you" and "PurrChatYouBg" or nil }
-      if d.row > 0 then o.virt_lines, o.virt_lines_above = GAP, true end
       vim.api.nvim_buf_set_extmark(b, hl_ns, d.row, 0, o)
+      -- a blank line above each turn; above the first one, the anchored code too
+      vim.api.nvim_buf_set_extmark(b, hl_ns, d.row, 0, { virt_lines = d.row == 1 and snippet or GAP,
+        virt_lines_above = true })
       if d.usage then
         vim.api.nvim_buf_set_extmark(b, hl_ns, d.row, 0, { virt_text_pos = "eol",
           virt_text = { { M.usage_short(d.usage), "PurrChatDim" } } })
@@ -805,7 +807,7 @@ function M.draw(t, jump)
   local b = M.buf()
   local run = M.runs[t.id]
   local lines = M.render(t, run and run.model, run and run.view)
-  table.insert(lines, 1, "") -- the anchored code is drawn here
+  table.insert(lines, 1, "") -- the anchored code is drawn under it (decorate)
   local wins = jump and vim.fn.win_findbuf(b) or following(b)
   vim.bo[b].modifiable = true
   vim.api.nvim_buf_set_lines(b, 0, -1, false, lines)

@@ -225,10 +225,14 @@ finished answer's tool calls are folded into one line
 (`ask.tools_summary`, from the tool names saved on the answer as `tools`);
 a running answer shows them one by one. Everything else is drawn: the
 thread's title on the chat window's winbar, and extmarks from
-`ask.decorations` (pure) and `decorate`: the anchored code on the empty
-first line (virtual lines *above* a buffer's first line only show once you
-scroll past it, so it hangs from that line instead), header labels overlaid
-on the `##` lines with a blank virtual line above each turn, the
+`ask.decorations` (pure) and `decorate`: the anchored code as virtual
+lines above the first turn, under the empty first line (virtual lines
+*above* a buffer's first line only show once you scroll past it, and
+virtual lines hanging *below* that empty line, together with the turns'
+gaps, made Neovim 0.13 segfault in `decor_virt_lines` when a chat window's
+cursor moved, so every block of virtual lines sits above a header), header
+labels overlaid on the `##` lines with a blank virtual line above each
+turn, the
 questions' rows tinted (`PurrChatYouBg`, `PurrChatYou` mixed into `Normal`
 with `overlay.tint`), the usage at the end of each answer's header, and,
 in its own namespace, the status line (spinner, last tool) of a running
