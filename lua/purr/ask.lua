@@ -534,6 +534,7 @@ function M.buf()
   vim.keymap.set("n", "q", hide, vim.tbl_extend("force", o, { desc = "purr: hide the chat" }))
   vim.keymap.set("n", "<Tab>", function() require("purr.panel").cycle() end,
     vim.tbl_extend("force", o, { desc = "purr: next panel view" }))
+  require("purr.panel").map_help(b)
   vim.keymap.set("n", k.history, M.history, vim.tbl_extend("force", o, { desc = "purr: the chat history" }))
   vim.keymap.set("n", "<CR>", M.follow_ref, vim.tbl_extend("force", o, { desc = "purr: open the file:line under the cursor" }))
   return b

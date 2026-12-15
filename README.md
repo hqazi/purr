@@ -171,8 +171,8 @@ goes back.
 
 Keys on changed files, buffer-local while a session is open (they shadow
 your own mappings of the same keys there until `:Purr close`). Most are
-`<localleader>` and a letter (`\` by default, and in LazyVim). Many also
-have a `:Purr` subcommand that works from any window:
+`<localleader>` and a letter (`\` by default, and in LazyVim). `g?` lists them
+all. Many also have a `:Purr` subcommand that works from any window:
 
 | Key | Does | Command |
 |---|---|---|
@@ -187,6 +187,19 @@ have a `:Purr` subcommand that works from any window:
 | `<localleader>a` / `<localleader>A` | ask Claude (`A`: the stronger model) | `:[range]Purr ask[!]` |
 | `<localleader>o` | the overview, in its own tab, or back to the review | `:Purr overview` |
 | `<localleader><Tab>` | show / hide the panel | `:Purr panel [files\|comments\|chat]` |
+| `g?` | a float with every purr key (also in the panel); `q` or `<Esc>` closes it | |
+
+The bare `<Tab>` inside the panel and the chat cycles their views; only the
+toggle above is on the prefix.
+
+**Changing the prefix.** All the keys that start with `<localleader>` follow
+one option: `setup({ prefix = "<leader>r" })` makes them `<leader>rv`,
+`<leader>rc` and so on. In `file_keys` a bare key (`viewed = "v"`) goes after
+the prefix, while one that starts with `<`, `]` or `[`, or is longer than one
+key, is used as written, so `viewed = "<localleader>v"` and `next_hunk = "]]"`
+still work. If `\` is out of reach, LazyVim's own way is
+`vim.g.maplocalleader = ","` in `lua/config/options.lua`. With which-key
+installed, the prefix shows up as the group "purr" on changed files.
 
 More commands: `:Purr prs` (pick a PR from `gh pr list`; a PR opened without a guide offers to write one, see `guide`
 under Configuration), `:Purr guide [model]` (write the guide, below), `:Purr chat` (show or hide the chat), `:Purr threads` (chats
@@ -293,13 +306,13 @@ These are the defaults:
 ```lua
 require("purr").setup({
   layout = "inline",     -- or "side_by_side"
+  prefix = "<localleader>", -- the start of the keys below that are bare
   -- keys on changed files while a session is open ("" turns one off)
   file_keys = {
     next_hunk = "]]", prev_hunk = "[[", next_comment = "]n", prev_comment = "[n",
-    viewed = "<localleader>v", overlay = "<localleader>d",
-    layout = "<localleader>s", comment = "<localleader>c", comment_file = "<localleader>C",
-    ask = "<localleader>a", ask_strong = "<localleader>A", overview = "<localleader>o",
-    panel = "<localleader><Tab>", collapse = "<localleader>h", collapse_all = "<localleader>H",
+    viewed = "v", overlay = "d", layout = "s", comment = "c", comment_file = "C",
+    ask = "a", ask_strong = "A", overview = "o", panel = "<Tab>", collapse = "h", collapse_all = "H",
+    help = "g?",         -- bare keys go after `prefix`: viewed is <localleader>v
   },
   keys = { cancel = "<C-c>", history = "H" }, -- in the chat: stop the answer, the chat history
   panel_width = 70,      -- the Purr panel

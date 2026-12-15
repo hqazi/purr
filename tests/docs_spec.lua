@@ -13,7 +13,7 @@ for _, s in ipairs(purr.subcommands) do subs[s] = true end
 
 local function key_values()
   local out = {}
-  for _, t in ipairs({ purr.defaults.keys, purr.defaults.file_keys }) do
+  for _, t in ipairs({ purr.defaults.keys, purr.resolve_keys(purr.defaults) }) do
     for _, v in pairs(t) do table.insert(out, v) end
   end
   return out

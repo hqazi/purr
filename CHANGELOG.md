@@ -8,6 +8,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- One `prefix` option (default `<localleader>`) for the file keys: bare keys
+  in `file_keys` (`viewed = "v"`) go after it, full keys keep working as
+  written. With which-key installed the prefix is the group "purr". `g?`
+  lists every key in a float, on changed files and in the panel.
 - `:Purr prs` picks a PR from `gh pr list` (review requested first, then your
   own), with the open comments of those you already reviewed. A PR opened
   without a guide offers to write one; the new `guide` option (`"ask"`,

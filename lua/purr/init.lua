@@ -11,14 +11,17 @@ M.defaults = {
   -- virtual lines) or "side_by_side" (the base version in a window on the
   -- left). :Purr layout switches during a session.
   layout = "inline",
+  -- The start of most file_keys. One setting to move them all, e.g. "," or "<leader>r".
+  prefix = "<localleader>",
   -- Keys on buffers of changed files while a session is active (buffer-local:
-  -- they shadow your own mappings there until :Purr close).
+  -- they shadow your own mappings there until :Purr close). A bare key
+  -- ("v") is put after `prefix`; one that starts with `<`, `]` or `[`, or is
+  -- longer than one key, is used as it is. "" turns one off. See M.resolve_keys.
   file_keys = {
     next_hunk = "]]", prev_hunk = "[[", next_comment = "]n", prev_comment = "[n",
-    viewed = "<localleader>v", overlay = "<localleader>d",
-    layout = "<localleader>s", comment = "<localleader>c", comment_file = "<localleader>C",
-    ask = "<localleader>a", ask_strong = "<localleader>A", overview = "<localleader>o",
-    panel = "<localleader><Tab>", collapse = "<localleader>h", collapse_all = "<localleader>H",
+    viewed = "v", overlay = "d", layout = "s", comment = "c", comment_file = "C",
+    ask = "a", ask_strong = "A", overview = "o", panel = "<Tab>", collapse = "h", collapse_all = "H",
+    help = "g?",
   },
   -- Keys in the chat.
   keys = { cancel = "<C-c>", history = "H" },
@@ -43,6 +46,25 @@ M.session = nil
 
 M.subcommands = { "next", "prev", "viewed", "overlay", "layout", "comment", "ask", "overview", "panel", "close",
   "refresh", "clean", "comments", "submit", "chat", "threads", "collapse", "reviews", "guide", "prs" }
+
+--- The keys of `config.file_keys` as mapped (pure): bare ones after `config.prefix`, "" for one that is
+--- off. A value is a full key when it starts with `<`, `]` or `[` or is longer than one key, so
+--- "<localleader>v", "]]" and "gd" are used as written. The exception is a value equal to the action's
+--- default (the panel's "<Tab>"): that one stays after the prefix, so a bare <Tab> is never mapped.
+function M.resolve_keys(config)
+  local prefix = config.prefix or ""
+  local out = {}
+  for action, key in pairs(config.file_keys or {}) do
+    if not key or key == "" then
+      out[action] = ""
+    else
+      local full = key:match("^[<%[%]]") or vim.fn.strchars(key) > 1
+      if key == M.defaults.file_keys[action] and key:match("^<") then full = false end
+      out[action] = full and key or prefix .. key
+    end
+  end
+  return out
+end
 
 function M.setup(opts)
   M.config = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts or {})

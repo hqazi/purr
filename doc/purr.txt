@@ -107,6 +107,18 @@ your own mappings of the same keys there until `:Purr close`
   <localleader>A    same, with the stronger model
   <localleader>o    the overview in its own tab, or back to the review
   <localleader><Tab> show / hide the Purr panel
+  g?                the list of these keys in a float (q or <Esc> closes it);
+                    also in the panel
+
+The bare <Tab> inside the panel and the chat cycles their views; only the
+toggle above is on the prefix.                                  *purr-prefix*
+Most keys are `prefix` and a letter. `setup({ prefix = "," })` moves them
+all (`,v`, `,c`, …); in `file_keys` a bare key (`viewed = "v"`) goes after
+the prefix, one that starts with `<`, `]` or `[`, or is longer than one key,
+is used as written (`viewed = "<localleader>v"`, `next_hunk = "]]"`). In
+LazyVim `vim.g.maplocalleader = ","` in `lua/config/options.lua` does the
+same for `<localleader>` itself. With which-key installed the prefix is the
+group "purr" on changed files.
 
 A comment on a real line anchors to the head side; on a removed (virtual)
 line to the base side. When both are possible purr asks.
@@ -241,7 +253,8 @@ with the `purr-guide` skill.
 >lua
   require("purr").setup({
     layout = "inline",                     -- or "side_by_side"
-    file_keys = { next = "<leader>n" },    -- rename the keys on changed files
+    prefix = "<localleader>",              -- |purr-prefix|
+    file_keys = { viewed = "v", next_hunk = "]]" }, -- rename the keys on changed files
     keys = { cancel = "<C-c>", history = "H" }, -- stop an answer, the history
     panel_width = 70,
     model = "sonnet", strong_model = "opus", claude = "claude",
