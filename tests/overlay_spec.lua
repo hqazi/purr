@@ -262,7 +262,7 @@ describe("the panel", function()
     assert.equal(w, wins[#wins], vim.inspect(vim.tbl_map(function(x) return { x, vim.fn.bufname(vim.api.nvim_win_get_buf(x)), vim.api.nvim_win_get_config(x).relative } end, wins)))
     assert.equal({ purr.config.panel_width, true }, { vim.api.nvim_win_get_width(w), vim.wo[w].winfixwidth })
     assert.equal({ true, true }, { vim.wo[w].wrap, vim.wo[w].breakindent }, "long lines wrap")
-    assert.equal("Overview", panel_lines()[1])
+    assert.equal("Overview", panel_lines()[5])
   end)
 
   it("switches views with :Purr panel and <Tab>", function()

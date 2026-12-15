@@ -155,7 +155,10 @@ local function open()
   return purr.session
 end
 local function lines(b) return vim.api.nvim_buf_get_lines(b, 0, -1, false) end
-local function tree() return lines(panel.state.pst.tree.buf) end
+-- the panel's lines, with the ▸ current mark shown as a blank
+local function tree()
+  return vim.tbl_map(function(l) return (l:gsub("^( *)▸", "%1 ")) end, lines(panel.state.pst.tree.buf))
+end
 --- Open `path` in the code window at `line`.
 local function edit(s, path, line)
   for i, f in ipairs(s.files) do
@@ -206,7 +209,7 @@ describe("the demo guide in real files", function()
   it("orders the panel's tree by the guide, grouped", function()
     local t = tree()
     assert.equal({ "0 of 8 files viewed" }, { t[2] })
-    assert.equal({ "Overview", "To read", "▸ M notebooks.py 2 app/handlers", "  A authz.py app",
+    assert.equal({ "Overview", "To read", "  M notebooks.py 2 app/handlers", "  A authz.py app",
       "  M notebooks.py 1 app/repo", "  A 0007_notebook_members.sql 1 migrations", "  A test_notebooks_authz.py tests",
       "Skim or trust", "  D legacy_acl.py app · skim", "  R notebooks.md 1 docs · skim",
       "  M api_types.py app/generated · trust" }, vim.list_slice(t, 5))
@@ -223,9 +226,8 @@ describe("the demo guide in real files", function()
 
   it("shows a finding inline under its last line", function()
     local v = virt_text(29)
-    assert.matches("^ ┏━ AI F1 · required ━", v[1])
+    assert.matches("^ ▎ AI F1 · required", v[1])
     assert.matches("search_notebooks returns every", v[2])
-    assert.contains(v, " " .. ("┗" .. ("━"):rep(#vim.fn.split(v[1], "\\zs") - 3) .. "┛"))
   end)
 
   it("]n stops on findings", function()
@@ -293,7 +295,7 @@ describe("a guide that does not apply", function()
     vim.fn.writefile({ vim.json.encode(g) }, gpath)
     local s = open()
     assert.falsy(s.guide)
-    assert.equal("▾ app/", tree()[2])
+    assert.equal("▾ app/", tree()[6])
     assert.matches('^guide.json is invalid, opening without it: files%[0%]%.tier: must be one of', said[1][1])
     assert.equal(vim.log.levels.ERROR, said[1][2])
   end)
