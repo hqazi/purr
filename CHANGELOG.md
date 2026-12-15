@@ -23,6 +23,12 @@ follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - `:Purr clean` and `purr clean` also remove the review's worktree.
+- The chat is a read-only transcript with an input window under it: type
+  the question there and send it with `<CR>` (normal mode) or `<C-s>`;
+  `<CR>` in insert mode is a newline. `:w` no longer sends. The input's
+  winbar names the lines and the model. The transcript follows a streaming
+  answer only while its cursor is on the last line, so you can scroll back
+  while Claude answers.
 
 - Shorter keys on changed files: `<localleader>` and a letter instead of
   `<leader>r` and a letter (`<localleader>c`, `<localleader>v`, …).

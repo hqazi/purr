@@ -27,8 +27,59 @@ function M.win()
   if p and p.win and vim.api.nvim_win_is_valid(p.win) then return p.win end
 end
 
+--- The chat's input window under the panel, when it is open.
+function M.input()
+  local p = M.state
+  if p and p.input and vim.api.nvim_win_is_valid(p.input) then return p.input end
+end
+
+--- Whether `w` is the panel or its input window (never a code window).
 function M.is_panel(w)
-  return M.state ~= nil and w == M.win()
+  return M.state ~= nil and w ~= nil and (w == M.win() or w == M.input())
+end
+
+M.INPUT_MIN, M.INPUT_MAX = 3, 10
+
+--- Fit the input window's height to its text: INPUT_MIN to INPUT_MAX rows.
+function M.fit_input()
+  local w = M.input()
+  if not w then return end
+  local ok, h = pcall(vim.api.nvim_win_text_height, w, {})
+  local rows = ok and h.all or vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(w))
+  vim.api.nvim_win_set_height(w, math.max(M.INPUT_MIN, math.min(M.INPUT_MAX, rows)))
+end
+
+local input_opts = {
+  number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", list = false, spell = false,
+  cursorline = false, winfixwidth = true, winfixheight = true, statuscolumn = " ", fillchars = "eob: ",
+  wrap = true, linebreak = true, breakindent = true, conceallevel = 0, statusline = " ",
+}
+
+--- Open (`show`) or close the chat's input window: a split under the panel
+--- window with ask.lua's input buffer. Closing it while it has the focus
+--- moves the focus to the panel.
+function M.input_win(show)
+  local p = M.state
+  local w = M.input()
+  if not show then
+    if not w then return end
+    if vim.api.nvim_get_current_win() == w and M.win() then vim.api.nvim_set_current_win(M.win()) end
+    if #vim.api.nvim_tabpage_list_wins(vim.api.nvim_win_get_tabpage(w)) > 1 then pcall(vim.api.nvim_win_close, w, true) end
+    p.input = nil
+    return
+  end
+  local pw = M.win()
+  if not pw then return end
+  local ask = require("purr.ask")
+  if not w then
+    w = vim.api.nvim_open_win(ask.input_buf(), false, { split = "below", win = pw, height = M.INPUT_MIN })
+    p.input = w
+    vim.w[w].purr_input = true
+    for k, v in pairs(input_opts) do vim.api.nvim_set_option_value(k, v, { scope = "local", win = w }) end
+  end
+  ask.update_input()
+  M.fit_input()
+  return w
 end
 
 --- The statusline: the three views, the shown one highlighted.
@@ -243,7 +294,8 @@ function M.show(view)
   set_win_opts(w, view)
   vim.api.nvim_win_set_width(w, purr().config.panel_width)
   M.render()
-  if view == "chat" then require("purr.ask").on_show() end
+  -- the input sits under the chat while it shows a thread
+  M.input_win(view == "chat" and require("purr.ask").on_show())
   -- not headless: Neovim 0.12 aborts redrawing past column 80 without a UI
   if #vim.api.nvim_list_uis() > 0 then vim.cmd("redrawstatus!") end
 end
@@ -251,6 +303,7 @@ end
 function M.hide()
   local w = M.win()
   if not w then return end
+  M.input_win(false)
   if #vim.api.nvim_tabpage_list_wins(0) > 1 then
     vim.api.nvim_win_close(w, true)
   end
@@ -287,6 +340,11 @@ function M.open(s, view)
   local pst = M.state.pst
   pst.tree.buf, pst.comments.buf, pst.overview.buf, pst.chat.buf =
     new_buf("files"), new_buf("comments"), new_buf("overview"), new_buf("chat")
+  -- the panel closed by hand (:q) takes its input window with it
+  vim.api.nvim_create_autocmd("WinClosed", { group = vim.api.nvim_create_augroup("purr.panel", {}), callback = function(ev)
+    local p = M.state
+    if p and tonumber(ev.match) == p.win then vim.schedule(function() if M.state then M.input_win(false) end end) end
+  end })
   M.show(view)
 end
 
@@ -294,6 +352,7 @@ function M.close()
   local p = M.state
   if not p then return end
   M.hide()
+  pcall(vim.api.nvim_del_augroup_by_name, "purr.panel")
   require("purr.overview").close()
   M.state = nil
   for _, k in ipairs({ "tree", "comments", "overview", "chat" }) do

@@ -218,14 +218,28 @@ shows it, any other from the code on disk or, without a worktree, the head
 commit, at the cited line in the code window.
 
 The chat buffer's text is the transcript (`ask.render`): `## You` and
-`## Claude` headers, which `ask.input` reads the question under and `]]`
-jumps between. Everything else is extmarks drawn by `ask.decorations` (pure)
-and `decorate`: header labels overlaid on the `##` lines, the anchored code
-as virtual lines under the title, the usage at the end of each answer's
-header, and, in their own namespace, the hint on an empty input line and
-the status line (spinner, last tool) of a running answer. The chat window
-sets `conceallevel=2` and the buffer starts treesitter markdown, so `code`
-and emphasis lose their markup and code sketches are highlighted.
+`## Claude` headers, which `]]` jumps between. It is never modifiable by the
+user (`buftype=nofile`; purr lifts `modifiable` only while it writes).
+Everything else is extmarks drawn by `ask.decorations` (pure) and
+`decorate`: header labels overlaid on the `##` lines, the anchored code as
+virtual lines under the title, the usage at the end of each answer's
+header, and, in its own namespace, the status line (spinner, last tool) of
+a running answer. The chat window sets `conceallevel=2` and the buffer
+starts treesitter markdown, so `code` and emphasis lose their markup and
+code sketches are highlighted.
+
+The question is typed in a separate **input window**: a split under the
+panel window (`panel.input_win`, 3 to 10 rows, fitted to its text) with a
+scratch buffer that `ask.lua` owns (`ask.input_buf`: its keys, the
+placeholder, the winbar). The panel owns the layout: `panel.show` opens the
+input when the `chat` view shows a thread and closes it for any other view,
+the history, `hide` and a panel window closed by hand (`WinClosed`).
+`panel.win()` is still the main panel window; `panel.is_panel` covers both,
+so `overlay.code_win` never picks the input. The input buffer is shared by
+the threads: switching threads moves its text into `ask.drafts` and back.
+A redraw or streamed chunk moves only the windows whose cursor was on the
+transcript's last line (`following`), so a reader who scrolled back keeps
+their place; sending a question moves every chat window to the end.
 
 ## Tests
 
