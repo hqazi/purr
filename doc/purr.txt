@@ -66,6 +66,13 @@ chat. Removed files open as read-only `git show` buffers. With the diff off
 (`PurrAdded`), lines that replace removed ones orange (`PurrChanged`), and a
 red sign (`PurrDeletedSign`) on the line before removed ones.
 
+                                                              *purr-colours*
+The tints are mixed from the theme's |hl-Added|, |hl-Removed| and
+|hl-Changed| colours into Normal's background: `PurrAdded`, `PurrRemoved`,
+`PurrChanged` (lines), `PurrAddedText`, `PurrRemovedText` (changed words,
+side by side) and `PurrAddedNr`, `PurrRemovedNr`, `PurrChangedNr` (the
+number column). All are set with `default`, so a highlight you define wins.
+
                                                                 *purr-layout*
 Side by side (`setup({ layout = "side_by_side" })`, or |:Purr-layout| during
 a session): a modified or renamed file opens with its base version, a

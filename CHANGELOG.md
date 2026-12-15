@@ -22,6 +22,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Diff tints are mixed from the theme's `Added` / `Removed` / `Changed`
+  colours (18% over `Normal`, words 35%), so they show in themes whose
+  `DiffAdd` is faint. Tinted lines tint their number too (`PurrAddedNr`,
+  `PurrRemovedNr`, `PurrChangedNr`). README lists the groups to override.
+
 - `:Purr clean` and `purr clean` also remove the review's worktree.
 
 - Shorter keys on changed files: `<localleader>` and a letter instead of
