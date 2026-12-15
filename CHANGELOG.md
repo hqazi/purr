@@ -29,6 +29,10 @@ follow [Semantic Versioning](https://semver.org/).
   winbar names the lines and the model. The transcript follows a streaming
   answer only while its cursor is on the last line, so you can scroll back
   while Claude answers.
+- Chat styling: your questions have a tinted background
+  (`PurrChatYouBg`), the thread's title is on the chat window's winbar,
+  turns are separated by a blank virtual line, and a finished answer's
+  tool calls fold into one dim line (`› read 3 files, grep 1`).
 
 - Shorter keys on changed files: `<localleader>` and a letter instead of
   `<leader>r` and a letter (`<localleader>c`, `<localleader>v`, …).

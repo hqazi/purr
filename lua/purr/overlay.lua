@@ -1029,6 +1029,7 @@ local function tint(group, alpha, use_fg)
   if not d.bg or use_fg then alpha = alpha / 2.5 end
   return normal and M.blend(c, normal, alpha) or c
 end
+M.tint = tint
 
 function M.set_highlights()
   local function set(name, spec, link)

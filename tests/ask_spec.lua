@@ -119,12 +119,20 @@ describe("ask (pure)", function()
       { role = "assistant", model = "sonnet", text = "a", usage = { input = 1, output = 2 } },
       { role = "user", text = "q2" },
     } }
-    local lines = { "T1 · x:1", "", "## You", "q1", "", "## Claude · sonnet", "_› Read x_", "a", "", "_(no answer)_",
-      "", "## You", "q2", "", "## Claude · opus", "so far" }
+    local lines = { "## You", "q1", "## Claude · sonnet", "_› read 3 files, grep 1_", "a", "", "_(no answer)_",
+      "## You", "q2", "more", "## Claude · opus", "_› Read x_", "so far" }
     local u = t.messages[2].usage
-    assert.equal({ { row = 2, kind = "you" }, { row = 5, kind = "claude", model = "sonnet", usage = u },
-      { row = 6, kind = "tool" }, { row = 9, kind = "note" }, { row = 11, kind = "you" },
-      { row = 14, kind = "claude", model = "opus" } }, ask.decorations(lines, t))
+    assert.equal({ { row = 0, kind = "you" }, { row = 1, kind = "you_text" },
+      { row = 2, kind = "claude", model = "sonnet", usage = u }, { row = 3, kind = "tool" }, { row = 6, kind = "note" },
+      { row = 7, kind = "you" }, { row = 8, kind = "you_text" }, { row = 9, kind = "you_text" },
+      { row = 10, kind = "claude", model = "opus" }, { row = 11, kind = "tool" } }, ask.decorations(lines, t))
+  end)
+
+  it("sums up an answer's tools in one line", function()
+    assert.equal("", ask.tools_summary(nil))
+    assert.equal("read 1 file", ask.tools_summary({ "Read" }))
+    assert.equal("read 3 files, grep 1", ask.tools_summary({ "Read", "Grep", "Read", "Read" }))
+    assert.equal("grep 2, read 2 files, glob 1", ask.tools_summary({ "Grep", "Read", "Read", "Glob", "Grep" }))
   end)
 
   it("finds the file reference under the cursor", function()
@@ -145,13 +153,17 @@ describe("ask (pure)", function()
   it("renders a transcript without an input in it; names the question's target", function()
     local t = { messages = {
       { role = "user", text = "q1" },
-      { role = "assistant", model = "sonnet", text = "a1\na2", usage = { input = 1, cached = 0, output = 2 } },
+      { role = "assistant", model = "sonnet", text = "a1\na2", usage = { input = 1, cached = 0, output = 2 },
+        tools = { "Read", "Grep", "Read" } },
       { role = "user", text = "q2" },
       { role = "assistant", model = "opus", text = "", note = "cancelled" },
+      { role = "user", text = "q3" },
+      { role = "assistant", model = "opus", text = "partly", note = "error" },
     } }
-    assert.equal({ "## You", "q1", "", "## Claude · sonnet", "a1", "a2", "",
-      "## You", "q2", "", "## Claude · opus", "", "_(cancelled)_" }, ask.render(t))
-    assert.equal({ "## You", "q", "", "## Claude · opus", "so far" },
+    assert.equal({ "## You", "q1", "## Claude · sonnet", "_› read 2 files, grep 1_", "a1", "a2",
+      "## You", "q2", "## Claude · opus", "_(cancelled)_",
+      "## You", "q3", "## Claude · opus", "partly", "", "_(error)_" }, ask.render(t))
+    assert.equal({ "## You", "q", "## Claude · opus", "so far" },
       ask.render({ messages = { { role = "user", text = "q" } } }, "opus", "so far"))
     assert.equal({}, ask.render({ messages = {} }))
     assert.equal("Ask about a.lua:8-12 (base) · sonnet",
@@ -200,6 +212,7 @@ local function chat_marks(name)
     { details = true })) do
     local d = m[4]
     table.insert(out, { row = m[2], virt_text = d.virt_text and join(d.virt_text), hl_group = d.hl_group,
+      line_hl_group = d.line_hl_group, above = d.virt_lines_above,
       virt_lines = d.virt_lines and table.concat(vim.tbl_map(join, d.virt_lines), "\n") })
   end
   return out
@@ -281,20 +294,31 @@ describe("chat in real files", function()
       "--diff-algorithm=myers", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3",
       purr.session.target.base, purr.session.target.head, "--" }, { cwd = dir, text = true }):wait().stdout
     assert.equal(want, read(dir .. "/.purr/branch-feature-notebook-members/diff.patch") .. "\n")
+    -- the transcript: the turns, no title, no blank lines between turns, the
+    -- answer's tool calls folded into one line, no empty ## You at the end
     local l = chat()
-    assert.equal({ "T1 · app/handlers/notebooks.py:26-29", "", "## You",
-      "Why does search no longer filter?", "", "## Claude · sonnet" }, vim.list_slice(l, 1, 6))
-    assert.equal(vim.split(ANSWER, "\n"), vim.list_slice(l, 7, 9))
-    assert.equal(9, #l, "no empty ## You at the end")
-    -- drawn over the text: the anchored code under the title, the headers with the usage, the input hint
+    assert.equal({ "", "## You", "Why does search no longer filter?", "## Claude · sonnet", "_› read 1 file_" },
+      vim.list_slice(l, 1, 5))
+    assert.equal(vim.split(ANSWER, "\n"), vim.list_slice(l, 6))
+    -- drawn over the text: the title on the winbar, the anchored code above the first turn, the headers
+    -- with the usage and a blank line above each turn, the question tinted, the tool line dim
+    assert.equal("%#PurrChatTitle#T1 · app/handlers/notebooks.py:26-29", vim.wo[panel.win()].winbar)
     local d = chat_marks("purr.chat")
-    assert.equal({ 0, "PurrChatTitle" }, { d[1].row, d[1].hl_group })
-    assert.equal(table.concat({ "26 │ @route(\"GET\", \"/notebooks/search\")",
-      "27 │ def search_notebooks(request, repo: NotebookRepo, q: str):",
+    assert.equal({ 0, "26 │ @route(\"GET\", \"/notebooks/search\")" }, { d[1].row, d[1].virt_text })
+    assert.equal(table.concat({ "27 │ def search_notebooks(request, repo: NotebookRepo, q: str):",
       "28 │     notebooks = repo.search(team_id=request.team_id, text=q)",
       "29 │     return NotebookList(items=[NotebookOut.from_row(n) for n in notebooks])" }, "\n"), d[1].virt_lines)
-    local texts = vim.tbl_map(function(m) return m.virt_text end, vim.list_slice(d, 2))
-    assert.equal({ "▍ You ", "▍ Claude · sonnet ", "8.5k tokens · $0.012" }, texts)
+    local function at(row, field)
+      local v = {}
+      for _, m in ipairs(d) do if m.row == row and m[field] then table.insert(v, m[field]) end end
+      return v
+    end
+    assert.equal({ { "▍ You " }, { "▍ Claude · sonnet ", "8.5k tokens · $0.012" } },
+      { at(1, "virt_text"), at(3, "virt_text") })
+    assert.equal({ { "PurrChatYouBg" }, { "PurrChatYouBg" }, {} },
+      { at(1, "line_hl_group"), at(2, "line_hl_group"), at(3, "line_hl_group") })
+    assert.equal({ { " " }, { " " }, { "PurrChatDim" } }, { at(1, "virt_lines"), at(3, "virt_lines"), at(4, "hl_group") })
+    assert.truthy(vim.api.nvim_get_hl(0, { name = "PurrChatYouBg" }).bg or vim.api.nvim_get_hl(0, { name = "PurrChatYouBg" }).link)
     assert.equal({}, live())
     assert.equal({ "" }, input())
     assert.equal("Ask a follow-up · <CR> sends", placeholder())
@@ -335,7 +359,7 @@ describe("chat in real files", function()
     type_input({ "And the fix?" })
     vim.api.nvim_feedkeys(vim.keycode("<CR>"), "x", false)
     assert.equal({ { "" }, iw }, { input(), vim.api.nvim_get_current_win() })
-    assert.equal({ "## You", "And the fix?" }, vim.list_slice(chat(), 11, 12))
+    assert.equal({ "## You", "And the fix?" }, vim.list_slice(chat(), #vim.split(ANSWER, "\n") + 6, #vim.split(ANSWER, "\n") + 7))
     assert.truthy(idle())
     assert.equal(2, calls())
     assert.equal(SID, after(args(2), "--resume"))
@@ -372,7 +396,7 @@ describe("chat in real files", function()
     vim.wait(2000, function() return ask.runs.T2 and purr.session.threads[2].sessionId ~= nil end, 10)
     assert.truthy(ask.runs.T2, "running")
     assert.falsy(vim.bo[ask.buf()].modifiable)
-    assert.equal("T2 · app/authz.py:8", chat()[1])
+    assert.equal("%#PurrChatTitle#T2 · app/authz.py:8", vim.wo[panel.win()].winbar)
     local st = live()
     assert.equal(#chat() - 1, st[1].row)
     local frame = st[1].virt_lines:match("^(%S+) thinking  <C%-c> stops$")
@@ -447,6 +471,7 @@ describe("chat in real files", function()
     vim.api.nvim_set_current_win(panel.input())
     vim.api.nvim_feedkeys(vim.keycode("<Tab>"), "x", false)
     assert.equal({ "files", nil, panel.win() }, { panel.state.view, panel.input(), vim.api.nvim_get_current_win() })
+    assert.equal("", vim.wo[panel.win()].winbar, "the chat's title goes with it")
     vim.cmd("Purr panel chat")
     vim.api.nvim_set_current_win(panel.input())
     vim.api.nvim_feedkeys("q", "x", false)
@@ -468,6 +493,7 @@ describe("chat in real files", function()
     assert.equal(w, vim.api.nvim_get_current_win())
     assert.equal(ask.hist.buf, vim.api.nvim_win_get_buf(w))
     assert.equal(nil, panel.input(), "no input under the history")
+    assert.equal("", vim.wo[w].winbar)
     assert.equal("chat", panel.state.view)
     local l = vim.api.nvim_buf_get_lines(ask.hist.buf, 0, -1, false)
     assert.equal({ "Chats", "", "  T1   app/handlers/notebooks.py:26-29  Why does search no longer filter?",
@@ -478,7 +504,7 @@ describe("chat in real files", function()
     vim.cmd("stopinsert")
     assert.equal(ask.buf(), vim.api.nvim_win_get_buf(w))
     assert.equal(panel.input(), vim.api.nvim_get_current_win())
-    assert.equal({ "T1", "T1 · app/handlers/notebooks.py:26-29" }, { ask.shown, chat()[1] })
+    assert.equal({ "T1", "%#PurrChatTitle#T1 · app/handlers/notebooks.py:26-29" }, { ask.shown, vim.wo[w].winbar })
     local cw = require("purr.overlay").code_win()
     assert.equal(dir .. "/app/handlers/notebooks.py", vim.fn.resolve(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(cw))))
     assert.equal(26, vim.api.nvim_win_get_cursor(cw)[1])

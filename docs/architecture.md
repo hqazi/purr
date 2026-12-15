@@ -217,14 +217,22 @@ the history (`ask.history_lines`, one row per thread); the panel's view stays
 shows it, any other from the code on disk or, without a worktree, the head
 commit, at the cited line in the code window.
 
-The chat buffer's text is the transcript (`ask.render`): `## You` and
-`## Claude` headers, which `]]` jumps between. It is never modifiable by the
-user (`buftype=nofile`; purr lifts `modifiable` only while it writes).
-Everything else is extmarks drawn by `ask.decorations` (pure) and
-`decorate`: header labels overlaid on the `##` lines, the anchored code as
-virtual lines under the title, the usage at the end of each answer's
-header, and, in its own namespace, the status line (spinner, last tool) of
-a running answer. The chat window sets `conceallevel=2` and the buffer
+The chat buffer's text is the transcript (`ask.render`): an empty first
+line, then `## You` and `## Claude` headers, which `]]` jumps between, with
+no blank lines between turns. It is never modifiable by the user
+(`buftype=nofile`; purr lifts `modifiable` only while it writes). A
+finished answer's tool calls are folded into one line
+(`ask.tools_summary`, from the tool names saved on the answer as `tools`);
+a running answer shows them one by one. Everything else is drawn: the
+thread's title on the chat window's winbar, and extmarks from
+`ask.decorations` (pure) and `decorate`: the anchored code on the empty
+first line (virtual lines *above* a buffer's first line only show once you
+scroll past it, so it hangs from that line instead), header labels overlaid
+on the `##` lines with a blank virtual line above each turn, the
+questions' rows tinted (`PurrChatYouBg`, `PurrChatYou` mixed into `Normal`
+with `overlay.tint`), the usage at the end of each answer's header, and,
+in its own namespace, the status line (spinner, last tool) of a running
+answer. The chat window sets `conceallevel=2` and the buffer
 starts treesitter markdown, so `code` and emphasis lose their markup and
 code sketches are highlighted.
 

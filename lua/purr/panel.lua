@@ -98,6 +98,7 @@ local win_opts = {
   -- long lines wrap (the panel is narrow), continuation lines indented under their text
   wrap = true, linebreak = true, breakindent = true, breakindentopt = "shift:2", conceallevel = 0,
   statusline = "%!v:lua.require'purr.panel'.statusline()",
+  winbar = "", -- the chat sets its thread's title here
 }
 
 local function set_win_opts(w, view)
