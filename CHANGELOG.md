@@ -22,6 +22,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The panel's files view starts with a header (the target, files or
+  sections viewed, open findings and comments) instead of a `0/8 viewed`
+  footer; the current file or section is marked `▸`. The panel windows use
+  `PurrPanelNormal` (linked to `NormalFloat`) as their background.
 - Comment, finding and section boxes are a coloured bar on the left over a
   faint background instead of a drawn border: the bar follows the finding's
   severity or the comment's type, the background is that colour mixed 10%

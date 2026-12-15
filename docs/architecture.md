@@ -159,7 +159,11 @@ fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
 ## The panel and the overview
 
 The panel (one split, right of the code) shows `files`, `comments` or
-`chat`. `comments` is `comments.file_list` (pure) for the current file;
+`chat`. Its windows use `PurrPanelNormal` (linked to `NormalFloat`) so it
+reads as a sidebar. `files` starts with a header (`tree.header`: target,
+files or sections viewed, open findings and comments) and a blank line, so
+every row below is shifted by `layout.offset`; `▸` marks the current file or
+section and `panel.follow` redraws the tree when it changes. `comments` is `comments.file_list` (pure) for the current file;
 `panel.follow` redraws it when the current file changes.
 
 The overview is a dashboard, so it gets a tab page of its own rather than

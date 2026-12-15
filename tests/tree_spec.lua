@@ -49,16 +49,51 @@ describe("tree.build", function()
   local entries = { e("README.md"), e("app/generated/types.py", { status = "added" }), e("app/x.py"),
     e("lib/deep/one.py", { status = "deleted" }) }
   entries[3].viewed = "viewed"
-  it("lays out directories, squashes single-child chains, counts and the footer", function()
+  it("lays out directories, squashes single-child chains and counts", function()
     local t = tree.build(entries, { counts = { ["app/x.py"] = 2 } })
     assert.equal({ "Overview", "  M README.md", "▾ app/", "  ▾ generated/", "      A types.py", "  ✓ M x.py 2",
-      "▾ lib/deep/", "    D one.py", "", "1/4 viewed" }, t.lines)
+      "▾ lib/deep/", "    D one.py" }, t.lines)
     assert.equal({ 2, 5, 6, 8 }, t.file_line)
   end)
   it("collapses a directory to its count", function()
     local t = tree.build(entries, { collapsed = { app = true } })
-    assert.equal({ "Overview", "  M README.md", "▸ app/ (2)", "▾ lib/deep/", "    D one.py", "", "1/4 viewed" }, t.lines)
+    assert.equal({ "Overview", "  M README.md", "▸ app/ (2)", "▾ lib/deep/", "    D one.py" }, t.lines)
     assert.equal({ 2, 3, 3, 5 }, t.file_line)
+  end)
+end)
+
+describe("tree.header", function()
+  it("names the target, counts files or sections viewed, then findings and open comments", function()
+    assert.equal({ "uncommitted changes", "3 of 8 files viewed", "findings 0 · comments 0 open" },
+      tree.header({ target = { kind = "changes" }, viewed = 3, total = 8 }))
+    assert.equal({ "branch feature/x", "2 of 6 sections viewed", "findings 1 · comments 1 open" },
+      tree.header({ target = { kind = "branch", branch = "feature/x" }, viewed = 3, total = 8,
+        sections = { viewed = 2, total = 6 }, findings = 1, comments = 1 }))
+    assert.equal({ "PR #7 Add members", "0 of 2 files viewed", "findings 4 · comments 0 open · guide 40%" },
+      tree.header({ target = { kind = "pr", number = 7, title = "Add members" }, viewed = 0, total = 2, findings = 4,
+        note = "guide 40%" }))
+  end)
+  it("build puts the header and a blank line first and shifts every row and line map", function()
+    local function e(path) return { file = { path = path, status = "modified" } } end
+    local entries = { e("a.py"), e("b.py") }
+    entries[1].viewed = "viewed"
+    local t = tree.build(entries, { header = { target = { kind = "changes" }, findings = 2, comments = 1 }, current = 2 })
+    assert.equal({ "uncommitted changes", "1 of 2 files viewed", "findings 2 · comments 1 open", "", "Overview",
+      "✓ M a.py", "▸ M b.py" }, t.lines)
+    assert.equal({ 4, 6, 7 }, { t.offset, t.file_line[1], t.file_line[2] })
+    assert.equal({ "header", "header", "header", "blank", "overview", "file", "file" },
+      vim.tbl_map(function(r) return r.kind end, t.rows))
+    assert.equal(1, t.viewed)
+  end)
+  it("with sections the header counts sections, and the current one is marked", function()
+    local entries = { { file = { path = "a.py", status = "modified" } } }
+    local sections = { { sec = { id = "s1", n = 1, title = "One", group = "read", parts = { { file = 1 } } }, viewed = "viewed" },
+      { sec = { id = "s2", n = 2, title = "Two", group = "read", parts = {} } } }
+    local t = tree.build(entries, { sections = sections, current_section = 2, header = { target = { kind = "changes" } } })
+    assert.equal("1 of 2 sections viewed", t.lines[2])
+    assert.equal({ "To read", "✓ 1. One", "    M a.py", "▸ 2. Two" }, vim.list_slice(t.lines, 6))
+    assert.equal({ 7, 9 }, { t.section_line[1], t.section_line[2] })
+    assert.equal(8, t.part_line["1:1"])
   end)
 end)
 
@@ -70,26 +105,26 @@ describe("changes target", function()
   local pst = open()
 
   it("the panel's files view lists the tree, the current file marked", function()
-    assert.equal({ "Overview", "  ? NOTES.txt", "  M README.md", "▾ tests/", "    D test_notebooks_authz.py", "",
-      "0/3 viewed" }, buf_lines(pst.tree.buf))
+    assert.equal({ "uncommitted changes", "0 of 3 files viewed", "findings 0 · comments 0 open", "", "Overview",
+      "▸ ? NOTES.txt", "  M README.md", "▾ tests/", "    D test_notebooks_authz.py" }, buf_lines(pst.tree.buf))
     assert.equal("purr-files", vim.bo[pst.tree.buf].filetype)
     assert.equal(dir .. "/NOTES.txt", vim.api.nvim_buf_get_name(0))
   end)
 
   it("<CR> on a directory collapses it", function()
     vim.api.nvim_set_current_win(panel.win())
-    vim.api.nvim_win_set_cursor(0, { 4, 0 })
+    vim.api.nvim_win_set_cursor(0, { 8, 0 })
     keys("<CR>")
-    assert.equal("▸ tests/ (1)", buf_lines(pst.tree.buf)[4])
+    assert.equal("▸ tests/ (1)", buf_lines(pst.tree.buf)[8])
     keys("<CR>")
-    assert.equal("▾ tests/", buf_lines(pst.tree.buf)[4])
+    assert.equal("▾ tests/", buf_lines(pst.tree.buf)[8])
   end)
 
   it(":Purr viewed updates the tree mark and the footer", function()
     vim.api.nvim_set_current_win(ov.code_win())
     ov.open_file(ov.current() + 1)
     vim.cmd("Purr viewed")
-    assert.equal({ "✓ M README.md", "1/3 viewed" }, { buf_lines(pst.tree.buf)[3], buf_lines(pst.tree.buf)[7] })
+    assert.equal({ "✓ M README.md", "1 of 3 files viewed" }, { buf_lines(pst.tree.buf)[7], buf_lines(pst.tree.buf)[2] })
   end)
 
   it("the overview: target, commits, comments, viewed count", function()

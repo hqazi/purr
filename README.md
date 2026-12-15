@@ -310,6 +310,8 @@ sets them with `default`.
 | `PurrAddedNr`, `PurrRemovedNr`, `PurrChangedNr` | the number column of those lines |
 | `PurrFiller` | the empty rows that line up side by side |
 | `PurrDeletedSign` | the sign before removed lines (diff hidden) |
+| `PurrPanelNormal` | the panel's background (default `NormalFloat`) |
+| `PurrFindingBg_*`, `PurrCommentBg_*`, `PurrSectionBg` | the background of comment, finding and section boxes |
 
 ## Limitations
 

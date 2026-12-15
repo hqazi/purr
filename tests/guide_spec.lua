@@ -204,10 +204,12 @@ describe("the demo guide in real files", function()
   local s = open()
 
   it("orders the panel's tree by the guide, grouped", function()
-    assert.equal({ "Overview", "To read", "  M notebooks.py 2 app/handlers", "  A authz.py app",
+    local t = tree()
+    assert.equal({ "0 of 8 files viewed" }, { t[2] })
+    assert.equal({ "Overview", "To read", "▸ M notebooks.py 2 app/handlers", "  A authz.py app",
       "  M notebooks.py 1 app/repo", "  A 0007_notebook_members.sql 1 migrations", "  A test_notebooks_authz.py tests",
       "Skim or trust", "  D legacy_acl.py app · skim", "  R notebooks.md 1 docs · skim",
-      "  M api_types.py app/generated · trust", "", "0/8 viewed" }, tree())
+      "  M api_types.py app/generated · trust" }, vim.list_slice(t, 5))
     assert.equal("app/handlers/notebooks.py", s.files[1].path)
   end)
 

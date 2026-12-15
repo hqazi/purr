@@ -72,6 +72,8 @@ The tints are mixed from the theme's |hl-Added|, |hl-Removed| and
 `PurrChanged` (lines), `PurrAddedText`, `PurrRemovedText` (changed words,
 side by side) and `PurrAddedNr`, `PurrRemovedNr`, `PurrChangedNr` (the
 number column). All are set with `default`, so a highlight you define wins.
+`PurrPanelNormal` is the panel's background (default |hl-NormalFloat|); the boxes
+use `PurrFindingBg_*`, `PurrCommentBg_*` and `PurrSectionBg`.
 
                                                                 *purr-layout*
 Side by side (`setup({ layout = "side_by_side" })`, or |:Purr-layout| during

@@ -15,6 +15,7 @@ local function purr() return require("purr") end
 local function ov() return require("purr.overlay") end
 
 local function set_hl()
+  vim.api.nvim_set_hl(0, "PurrPanelNormal", { link = "NormalFloat", default = true })
   vim.api.nvim_set_hl(0, "PurrPanelCurrent", { link = "Visual", default = true })
   vim.api.nvim_set_hl(0, "PurrPanelTab", { link = "StatusLineNC", default = true })
   vim.api.nvim_set_hl(0, "PurrPanelTabActive", { link = "TabLineSel", default = true })
@@ -47,6 +48,8 @@ local win_opts = {
   -- long lines wrap (the panel is narrow), continuation lines indented under their text
   wrap = true, linebreak = true, breakindent = true, breakindentopt = "shift:2", conceallevel = 0,
   statusline = "%!v:lua.require'purr.panel'.statusline()",
+  -- a sidebar next to the code
+  winhighlight = "Normal:PurrPanelNormal",
 }
 
 local function set_win_opts(w, view)
@@ -125,14 +128,18 @@ function M.render()
   if not p then return end
   local pst, s = p.pst, p.pst.session
   pst.model, pst.review = s.model, s.review
-  local counts = {}
+  local counts, comments, findings = {}, 0, 0
   for _, c in ipairs(s.review.comments) do
+    if c.status ~= "resolved" then comments = comments + 1 end
     if c.file and c.status ~= "resolved" then counts[c.file] = (counts[c.file] or 0) + 1 end
   end
   for _, f in ipairs(s.guide and s.guide.findings or {}) do
-    if require("purr.guide").open(s.review, f) then counts[f.file] = (counts[f.file] or 0) + 1 end
+    if require("purr.guide").open(s.review, f) then
+      counts[f.file] = (counts[f.file] or 0) + 1
+      findings = findings + 1
+    end
   end
-  pst.tree.counts = counts
+  pst.tree.counts, pst.tree.findings, pst.tree.open_comments = counts, findings, comments
   pst.tree.sections = M.sections(s)
   require("purr.tree").render(pst)
   M.render_comments()
@@ -207,11 +214,17 @@ function M.follow()
   local st = ov().state
   if not (p and st) then return end
   if p.pst.comments.file ~= st.current then M.render_comments() end
-  local t = p.pst.tree.layout
+  local tr = p.pst.tree
+  local step = tr.layout and tr.layout.section_line and ov().current_step()
+  -- the ▸ mark moves with the current file (or section)
+  local shown = tr.shown or {}
+  if tr.layout and (shown[1] ~= st.current or shown[2] ~= (step and step.section)) then
+    require("purr.tree").render(p.pst)
+  end
+  local t = tr.layout
   vim.api.nvim_buf_clear_namespace(p.pst.tree.buf, ns, 0, -1)
   if not t then return end
   local l = st.current and t.file_line[st.current]
-  local step = t.section_line and ov().current_step()
   if step then
     l = t.section_line[step.section]
     local pl = t.part_line[step.section .. ":" .. step.file]
