@@ -133,36 +133,50 @@ describe("the guide offer after opening a PR", function()
   local gen = require("purr.guidegen")
   local start = gen.start
   local started
-  gen.start = function() started = (started or 0) + 1 end
-  local choice = "Write a guide"
+  local model
+  gen.start = function(m) started, model = (started or 0) + 1, m end
+  local choice = "Write a guide with opus"
   vim.ui.select = function(items, opts, cb)
     offered = { items = items, opts = opts }
-    cb(choice)
+    cb(choice, choice and vim.fn.index(items, choice) + 1 or nil)
   end
   --- Open PR `n` (the demo branch under another number) with option `guide`.
-  local function open(n, guide)
+  local function open(n, guide, guide_model)
     json("pr.json", { number = n, title = "PR " .. n, body = "", url = "https://github.com/demo/notebooks/pull/" .. n,
       author = { login = "demo" }, baseRefName = "main", headRefName = feature, headRefOid = oid, state = "OPEN" })
-    purr.setup({ guide = guide })
+    purr.setup({ guide = guide, guide_model = guide_model })
     purr.close()
-    offered, started = nil, nil
+    offered, started, model = nil, nil, nil
     purr.open({ tostring(n) })
     vim.wait(100, function() return false end, 10)
   end
 
   it("ask: offers once, and writes the guide on yes", function()
     open(21, "ask")
-    assert.equal({ "Write a guide", "Not now" }, offered.items)
-    assert.equal(1, started)
+    assert.equal({ "Write a guide with opus", "Write a guide with sonnet", "Write a guide with haiku", "Not now" },
+      offered.items)
+    assert.equal({ 1, "opus" }, { started, model })
     open(21, "ask")
     assert.equal({ nil, nil }, { offered, started }, "not asked again for the same review")
   end)
 
-  it("a no does nothing", function()
+  it("offers guide_model first, and writes with the model picked", function()
+    choice = "Write a guide with haiku"
+    open(26, "ask", "sonnet")
+    assert.equal({ "Write a guide with sonnet", "Write a guide with opus", "Write a guide with haiku", "Not now" },
+      offered.items)
+    assert.equal({ 1, "haiku" }, { started, model })
+    choice = "Write a guide with opus"
+  end)
+
+  it("a no, or an Escape, does nothing", function()
     choice = "Not now"
     open(22, "ask")
-    choice = "Write a guide"
     assert.equal({ true, nil }, { offered ~= nil, started })
+    choice = nil
+    open(27, "ask")
+    assert.equal({ true, nil }, { offered ~= nil, started })
+    choice = "Write a guide with opus"
   end)
 
   it("auto starts the guide without asking; false does nothing", function()
