@@ -146,9 +146,12 @@ fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
 - `<CR>` on changed files opens the float on a box line and otherwise runs
   `normal! <CR>`. It is not an expr mapping: those run under textlock and
   can't open windows.
-- **Keys** are buffer-local on changed files (`map_keys` on `BufWinEnter`),
-  removed from every buffer on `:Purr close`. A buffer-local mapping they
-  shadow (a filetype's `]]`) is saved and put back then.
+- **Keys** are buffer-local on changed files (`map_keys` on `BufWinEnter`,
+  and scheduled after `FileType`: a filetype plugin that runs again on `:e`
+  or `:set ft` maps its own `]]` over ours), removed from every buffer on
+  `:Purr close`. A buffer-local mapping they shadow (a filetype's `]]`) is
+  saved and put back then. Tests run without filetype plugins, so a spec
+  fakes one with a `FileType` autocmd.
   `init.resolve_keys` (pure) turns `file_keys` and `prefix` into the keys
   actually mapped; read keys only through it. `g?` (`overlay.help`) lists
   them from `overlay.key_desc`. The bare `<Tab>` in the panel and chat is

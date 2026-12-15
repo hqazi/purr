@@ -107,6 +107,9 @@ follow [Semantic Versioning](https://semver.org/).
   background no longer stops midway inside a tinted diff; a chat's
   "T1 chat: …" note keeps the line's tint behind it.
 - The overview's headings, diagram and dim text have their colours again.
+- `]]` / `[[` no longer jump to the next function after `:e`, a reload or
+  `:set ft`: a filetype plugin's own mapping (Python, Lua, Rust, …) no longer
+  replaces purr's.
 
 ## [0.1.0] - 2026-11-27
 

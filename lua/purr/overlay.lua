@@ -999,20 +999,29 @@ local function which_key(buf, prefix)
   if ok and type(wk) == "table" and wk.add then pcall(wk.add, { { prefix, group = "purr", buffer = buf } }) end
 end
 
---- Set the file keys on `buf` (once).
+--- Set the file keys on `buf`. Called again on every `BufWinEnter` and
+--- `FileType`: a filetype plugin that runs later (`:e`, `:set ft`) maps its
+--- own `]]` over ours, so the keys are put back, and the mapping they cover
+--- now is the one restored on close.
 function M.map_keys(buf)
-  if vim.b[buf].purr_keys then return end
+  local first = not vim.b[buf].purr_keys
   vim.b[buf].purr_keys = true
-  shadowed[buf], mapped[buf] = {}, {}
+  if first then shadowed[buf], mapped[buf] = {}, {} end
   local fk = purr().resolve_keys(purr().config)
   local function map(mode, lhs, fn, desc)
     if not lhs or lhs == "" then return end
     local old = vim.api.nvim_buf_call(buf, function() return vim.fn.maparg(lhs, mode, false, true) end)
-    if old.buffer == 1 then table.insert(shadowed[buf], { mode = mode, map = old }) end
+    if old.buffer == 1 and not (old.desc or ""):match("^purr: ") then
+      for i = #shadowed[buf], 1, -1 do
+        local s = shadowed[buf][i]
+        if s.mode == mode and s.map.lhs == old.lhs then table.remove(shadowed[buf], i) end
+      end
+      table.insert(shadowed[buf], { mode = mode, map = old })
+    end
     vim.keymap.set(mode, lhs, fn, { buffer = buf, desc = "purr: " .. desc })
-    table.insert(mapped[buf], { mode, lhs })
+    if first then table.insert(mapped[buf], { mode, lhs }) end
   end
-  which_key(buf, purr().config.prefix or "")
+  if first then which_key(buf, purr().config.prefix or "") end
   for _, d in ipairs(M.key_desc) do map("n", fk[d[1]], M.key_actions[d[1]], (d[1]:gsub("_", " "))) end
   map("x", fk.comment, function()
     local a, b = vim.fn.line("v"), vim.fn.line(".")
@@ -1062,6 +1071,15 @@ function M.start(s)
     M.mark(ev.buf)
     local w = vim.api.nvim_get_current_win()
     if ev.event == "BufWinEnter" and vim.api.nvim_win_get_buf(w) == ev.buf and eligible(w) then M.sync_split(w) end
+  end })
+  -- a filetype plugin maps its own ]] / [[ over the file keys: put them back,
+  -- scheduled so that it runs after every FileType handler (lazy-loaded ones too)
+  vim.api.nvim_create_autocmd("FileType", { group = group, callback = function(ev)
+    vim.schedule(function()
+      if M.state and vim.api.nvim_buf_is_valid(ev.buf) and vim.b[ev.buf].purr_keys and M.file_of(ev.buf) then
+        M.map_keys(ev.buf)
+      end
+    end)
   end })
   -- a side's window closed by hand: back to one window
   vim.api.nvim_create_autocmd("WinClosed", { group = group, callback = function(ev)
