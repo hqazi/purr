@@ -100,6 +100,7 @@ ln -s ~/.local/share/nvim/lazy/purr/bin/purr ~/.local/bin/purr
 :Purr                 " uncommitted changes (the current branch on a clean tree)
 :Purr feature/x       " a local branch against the default branch
 :Purr 123             " a PR
+:Purr prs             " pick a PR: the ones waiting for your review, then yours
 :Purr --base main     " everything on this branch so far, committed or not
 :Purr reviews         " the reviews you have: open one again, or remove it
 :Purr guide           " with a review open: Claude writes its guide in the background
@@ -187,7 +188,8 @@ have a `:Purr` subcommand that works from any window:
 | `<localleader>o` | the overview, in its own tab, or back to the review | `:Purr overview` |
 | `<localleader><Tab>` | show / hide the panel | `:Purr panel [files\|comments\|chat]` |
 
-More commands: `:Purr guide [model]` (write the guide, below), `:Purr chat` (show or hide the chat), `:Purr threads` (chats
+More commands: `:Purr prs` (pick a PR from `gh pr list`; a PR opened without a guide offers to write one, see `guide`
+under Configuration), `:Purr guide [model]` (write the guide, below), `:Purr chat` (show or hide the chat), `:Purr threads` (chats
 in the quickfix list), `:Purr comments` (open comments in the quickfix list),
 `:Purr submit` (PR targets), `:Purr refresh`, `:Purr reviews` (open or
 remove a review), `:Purr clean` and `:Purr close`.
@@ -305,6 +307,7 @@ require("purr").setup({
   strong_model = "opus", -- chat model for <localleader>A / :Purr ask!
   claude = "claude",     -- the claude CLI
   guide_model = "opus",  -- :Purr guide
+  guide = "ask",         -- a PR opened without a guide: "ask" offers to write one, "auto" does, false doesn't
   worktree = true,       -- a PR or branch that isn't checked out: review it in .purr/<key>/wt
 })
 ```

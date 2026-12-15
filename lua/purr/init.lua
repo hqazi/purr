@@ -33,6 +33,8 @@ M.defaults = {
   claude = "claude",
   -- :Purr guide: the model that writes the guide (any name `claude --model` takes).
   guide_model = "opus",
+  -- A PR opened without a guide: "ask" offers to write one, "auto" starts :Purr guide, false does nothing.
+  guide = "ask",
 }
 M.config = vim.deepcopy(M.defaults)
 
@@ -40,7 +42,7 @@ M.config = vim.deepcopy(M.defaults)
 M.session = nil
 
 M.subcommands = { "next", "prev", "viewed", "overlay", "layout", "comment", "ask", "overview", "panel", "close",
-  "refresh", "clean", "comments", "submit", "chat", "threads", "collapse", "reviews", "guide" }
+  "refresh", "clean", "comments", "submit", "chat", "threads", "collapse", "reviews", "guide", "prs" }
 
 function M.setup(opts)
   M.config = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts or {})
@@ -135,7 +137,46 @@ function M.open(words, cwd)
   require("purr.panel").open(s, "files")
   if s.sections then ov.open_step(1) else ov.open_file(ov.order(s)[1]) end
   if s.target.kind == "pr" then require("purr.overview").show() end
+  M.offer_guide(s)
   return s
+end
+
+--- The PRs whose guide was already offered this Neovim session, by key.
+local offered = {}
+
+--- A PR opened without a guide: per `config.guide`, offer once to write one ("ask") or write it ("auto").
+function M.offer_guide(s)
+  local mode = M.config.guide
+  if not mode or s.target.kind ~= "pr" or offered[s.target.key] then return end
+  local gen = require("purr.guidegen")
+  if vim.fn.filereadable(gen.path(s)) == 1 then return end
+  offered[s.target.key] = true
+  vim.schedule(function()
+    if M.session ~= s then return end
+    if mode == "auto" then return gen.start() end
+    vim.ui.select({ "Write a guide", "Not now" }, { prompt = "purr: no guide for this PR" }, function(choice)
+      if choice == "Write a guide" and M.session == s then gen.start() end
+    end)
+  end)
+end
+
+--- :Purr prs: pick one of your open PRs, or one that waits for your review, and open it.
+function M.prs()
+  local top = git.toplevel(vim.fn.getcwd())
+  if not top then return notify("not in a git checkout", vim.log.levels.ERROR) end
+  local home = store.home(top)
+  local groups, err = target.pr_list(top)
+  if not groups then return notify(err, vim.log.levels.ERROR) end
+  local open = {}
+  for _, e in ipairs(store.reviews(home)) do
+    if e.target.kind == "pr" then open[e.target.number] = e.open end
+  end
+  local rows = target.pr_rows(groups, { open = open })
+  if #rows == 0 then return notify("no open PRs for you here") end
+  vim.ui.select(rows, { prompt = "purr PRs (review requested first)", format_item = function(r) return r.text end },
+    function(row)
+      if row then M.open({ tostring(row.number) }) end
+    end)
 end
 
 --- Say what is wrong with the guide, if anything.
@@ -305,6 +346,8 @@ function M.command(words, o)
     return M.comments()
   elseif sub == "reviews" then
     return M.reviews()
+  elseif sub == "prs" then
+    return M.prs()
   elseif sub == "submit" then
     return require("purr.submit").open()
   elseif sub == "next" or sub == "prev" then

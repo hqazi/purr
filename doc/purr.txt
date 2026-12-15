@@ -178,6 +178,12 @@ flow step or a comment opens it in the review's code window; q and
 :Purr comments   The open comments in the quickfix list.
 :Purr submit     Post the review to GitHub (PR targets): edit the body,
                 <Tab> cycles Approve / Comment / Request changes.
+:Purr prs        Pick a PR with `gh pr list`: those that wait for your review
+                (`review-requested:@me`) first, then your own (`--author @me`),
+                one row each with its author, age and, when you have a review of
+                it, its open comments. Opens the chosen one like `:Purr <n>`.
+                A PR opened without a guide offers to write one (`guide` in
+                |purr-setup|).
 :Purr guide [model]                                           *:Purr-guide*
     Write the guide of the open review in the background (|purr-guide|).
 :Purr refresh    Re-diff, reload the guide and review.json.
@@ -240,6 +246,7 @@ with the `purr-guide` skill.
     panel_width = 70,
     model = "sonnet", strong_model = "opus", claude = "claude",
     guide_model = "opus",                  -- |:Purr-guide|
+    guide = "ask",                         -- a PR without a guide: "ask", "auto" or false
     worktree = true,                       -- |purr-worktree|
   })
 <

@@ -8,6 +8,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `:Purr prs` picks a PR from `gh pr list` (review requested first, then your
+  own), with the open comments of those you already reviewed. A PR opened
+  without a guide offers to write one; the new `guide` option (`"ask"`,
+  `"auto"` or `false`) controls that.
 - `:Purr guide [model]` writes the guide from Neovim: a background, read-only
   `claude -p` run (`guide_model`, default `opus`) given the target, the files
   changed and the whole diff, so it needs no `gh`, `git` or shell
