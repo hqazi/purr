@@ -676,7 +676,7 @@ local function set_hl()
   set("PurrChatTitle", "Title")
   set("PurrChatYou", "DiagnosticInfo")
   -- a question's rows: the "you" colour mixed into the background
-  local bg = require("purr.overlay").tint("PurrChatYou", 0.3, true)
+  local bg = require("purr.hl").tint(require("purr.hl").first("fg", { "PurrChatYou" }), 0.12)
   vim.api.nvim_set_hl(0, "PurrChatYouBg", bg and { bg = bg, default = true } or { link = "CursorLine", default = true })
   set("PurrChatClaude", "DiagnosticHint") -- the colour of the thread signs
   set("PurrChatDim", "Comment")

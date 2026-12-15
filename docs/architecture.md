@@ -62,6 +62,7 @@ lua/purr/git.lua         diff parsing (pure) + git calls
 lua/purr/store.lua       .purr paths, exclude entry, target/review/threads I/O, the review list
 lua/purr/guide.lua       guide decode + validate (pure), review order, sections, steps
 lua/purr/model.lua       viewed marks: file and section hashes, roll-up (pure)
+lua/purr/hl.lua          colour helpers: blend, tint
 lua/purr/overlay.lua     the review view: overlay, side by side, file keys, ]] / [[ / viewed, highlights
 lua/purr/panel.lua       the Purr panel: files / comments / chat views
 lua/purr/tree.lua        file / section tree for the panel (build is pure)
@@ -137,7 +138,8 @@ fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
   removed blocks. A removed run shows as virtual lines above its
   replacement, or below the preceding line for a pure deletion. Tints are
   `line_hl_group` at priority 10, under everything else.
-- Comment and finding boxes are virtual lines under their last line, built
+- Comment and finding boxes are virtual lines under their last line (a
+  coloured `▎` bar and a tinted background, colours from `lua/purr/hl.lua`), built
   by `comments.lua` and placed by `overlay.mark`. In guide order the current section's
   box (`comments.section_box`) sits above its hunk; collapsed boxes are
   keyed `c:`, `f:` or `s:` plus the id on the session.
@@ -169,7 +171,11 @@ fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
 ## The panel and the overview
 
 The panel (one split, right of the code) shows `files`, `comments` or
-`chat`. `comments` is `comments.file_list` (pure) for the current file;
+`chat`. Its windows use `PurrPanelNormal` (linked to `NormalFloat`) so it
+reads as a sidebar. `files` starts with a header (`tree.header`: target,
+files or sections viewed, open findings and comments) and a blank line, so
+every row below is shifted by `layout.offset`; `▸` marks the current file or
+section and `panel.follow` redraws the tree when it changes. `comments` is `comments.file_list` (pure) for the current file;
 `panel.follow` redraws it when the current file changes.
 
 The overview is a dashboard, so it gets a tab page of its own rather than

@@ -335,6 +335,23 @@ require("purr").setup({
 
 See `:help purr` for everything.
 
+### Colours
+
+The diff tints are mixed from your theme's `Added`, `Removed` and `Changed`
+colours into `Normal`'s background, so they show in any theme. Override a
+group (in a `ColorScheme` autocmd, or after it) to change one; purr only
+sets them with `default`.
+
+| Group | Used for |
+|---|---|
+| `PurrAdded`, `PurrRemoved`, `PurrChanged` | added, removed and changed lines |
+| `PurrAddedText`, `PurrRemovedText` | changed words in side by side |
+| `PurrAddedNr`, `PurrRemovedNr`, `PurrChangedNr` | the number column of those lines |
+| `PurrFiller` | the empty rows that line up side by side |
+| `PurrDeletedSign` | the sign before removed lines (diff hidden) |
+| `PurrPanelNormal` | the panel's background (default `NormalFloat`) |
+| `PurrFindingBg_*`, `PurrCommentBg_*`, `PurrSectionBg` | the background of comment, finding and section boxes |
+
 ## Limitations
 
 - GitHub is the only host for PRs, through `gh`.

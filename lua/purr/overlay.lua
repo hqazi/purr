@@ -296,7 +296,7 @@ function M.mark(buf)
     -- the diff hidden: only where lines changed
     local ch = M.change_marks(f, side, n)
     for row, group in pairs(ch.tint) do
-      if row <= n - 1 then set(row, { line_hl_group = group, priority = 10 }) end
+      if row <= n - 1 then set(row, { line_hl_group = group, number_hl_group = group .. "Nr", priority = 10 }) end
     end
     for row in pairs(ch.deleted) do set(row, { sign_text = "▁", sign_hl_group = "PurrDeletedSign", priority = 10 }) end
     return M.pad()
@@ -305,7 +305,7 @@ function M.mark(buf)
   local marks = file_marks(f, side, n)
   local rows = place_comments(st, f, side, marks, n)
   for row, group in pairs(marks.tint) do
-    if row <= n - 1 then set(row, { line_hl_group = group, priority = 10 }) end
+    if row <= n - 1 then set(row, { line_hl_group = group, number_hl_group = group .. "Nr", priority = 10 }) end
   end
   local width, ts = math.max(vim.o.columns, 80), vim.bo[buf].tabstop
   local bw = box_width(buf)
@@ -1084,30 +1084,44 @@ end
 
 -- Highlights ---------------------------------------------------------------------
 
---- Mix RGB colour `a` into `b`: `alpha` of `a`, the rest `b`.
-function M.blend(a, b, alpha)
-  local out = 0
-  for _, shift in ipairs({ 65536, 256, 1 }) do
-    local ca, cb = math.floor(a / shift) % 256, math.floor(b / shift) % 256
-    out = out + math.floor(ca * alpha + cb * (1 - alpha) + 0.5) * shift
+local hl = require("purr.hl")
+
+M.blend = hl.blend
+
+--- The backgrounds of the diff tints from the theme's own colours:
+--- `colors` = { normal = Normal's bg, add / del / change = the colour of an
+--- added / removed / changed line, termguicolors = bool }. A colour that is
+--- nil leaves its groups out (they link to the Diff* groups); without
+--- 'termguicolors' there is nothing to mix.
+function M.tint_spec(colors)
+  if not colors.termguicolors then return {} end
+  local function mix(c, alpha)
+    return c and M.blend(c, colors.normal, alpha) or nil
   end
+  local out = {}
+  local function put(name, c, alpha) out[name] = mix(c, alpha) end
+  put("PurrAdded", colors.add, 0.18)
+  put("PurrAddedText", colors.add, 0.35)
+  put("PurrAddedNr", colors.add, 0.30)
+  put("PurrRemoved", colors.del, 0.18)
+  put("PurrRemovedText", colors.del, 0.35)
+  put("PurrRemovedNr", colors.del, 0.30)
+  put("PurrChanged", colors.change, 0.18)
+  put("PurrChangedNr", colors.change, 0.30)
   return out
 end
 
-local function hl(name) return vim.api.nvim_get_hl(0, { name = name, link = false }) end
-
---- A background of `group`'s colour mixed into Normal's,
---- or nil without 'termguicolors' or colours to mix.
-local function tint(group, alpha, use_fg)
-  local d = hl(group)
-  local c = use_fg and d.fg or (d.bg or d.fg)
-  local normal = hl("Normal").bg
-  if not (vim.o.termguicolors and c) then return nil end
-  -- a foreground colour is bright: use less of it
-  if not d.bg or use_fg then alpha = alpha / 2.5 end
-  return normal and M.blend(c, normal, alpha) or c
+--- The theme colours `tint_spec` mixes: foregrounds that every theme defines
+--- strongly, then the Diff groups, then the diagnostic colours.
+function M.theme_colors()
+  return {
+    normal = hl.normal_bg(),
+    termguicolors = vim.o.termguicolors,
+    add = hl.first("fg", { "Added", "DiffAdd" }) or hl.first("bg", { "DiffAdd" }) or hl.first("fg", { "DiagnosticOk" }),
+    del = hl.first("fg", { "Removed", "DiffDelete" }) or hl.first("bg", { "DiffDelete" }) or hl.first("fg", { "DiagnosticError" }),
+    change = hl.first("fg", { "Changed", "DiffChange" }) or hl.first("bg", { "DiffChange" }) or hl.first("fg", { "DiagnosticWarn" }),
+  }
 end
-M.tint = tint
 
 function M.set_highlights()
   local function set(name, spec, link)
@@ -1115,18 +1129,19 @@ function M.set_highlights()
     spec.default = true
     vim.api.nvim_set_hl(0, name, spec)
   end
-  local add, del = tint("DiffAdd", 0.3), tint("DiffDelete", 0.3)
-  local add_text, del_text = tint("DiffAdd", 0.6), tint("DiffDelete", 0.6)
-  set("PurrAdded", { bg = add }, "DiffAdd")
-  -- changed lines (the diff hidden): an orange from the warning colour
-  set("PurrChanged", { bg = tint("DiagnosticWarn", 0.4, true) }, "DiffChange")
-  local sign = hl("DiagnosticError").fg
-  set("PurrDeletedSign", { fg = sign }, "DiffDelete")
-  set("PurrRemoved", { bg = del }, "DiffDelete")
-  set("PurrAddedText", { bg = add_text }, "DiffText")
-  set("PurrRemovedText", { bg = del_text }, "DiffText")
-  local fill = tint("Normal", 0.1, true)
-  set("PurrFiller", fill and { fg = hl("NonText").fg, bg = fill } or {}, "NonText")
+  local t = M.tint_spec(M.theme_colors())
+  set("PurrAdded", { bg = t.PurrAdded }, "DiffAdd")
+  set("PurrChanged", { bg = t.PurrChanged }, "DiffChange")
+  set("PurrDeletedSign", { fg = hl.get("DiagnosticError").fg }, "DiffDelete")
+  set("PurrRemoved", { bg = t.PurrRemoved }, "DiffDelete")
+  set("PurrAddedText", { bg = t.PurrAddedText }, "DiffText")
+  set("PurrRemovedText", { bg = t.PurrRemovedText }, "DiffText")
+  -- number column of a tinted line
+  set("PurrAddedNr", { bg = t.PurrAddedNr }, "LineNr")
+  set("PurrRemovedNr", { bg = t.PurrRemovedNr }, "LineNr")
+  set("PurrChangedNr", { bg = t.PurrChangedNr }, "LineNr")
+  local fill = hl.tint(hl.get("Normal").fg, 0.04)
+  set("PurrFiller", fill and { fg = hl.get("NonText").fg, bg = fill } or {}, "NonText")
   vim.api.nvim_set_hl(0, "PurrSectionWhy", { link = "Normal", default = true })
   vim.api.nvim_set_hl(0, "PurrSectionCheck", { link = "DiagnosticInfo", default = true })
 end
