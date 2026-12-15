@@ -344,6 +344,8 @@ describe("chat in real files", function()
     assert.equal({ "T1", SID, "sonnet", 2, ANSWER }, { t.id, t.sessionId, t.model, #t.messages, t.messages[2].text })
     assert.equal({ file = "app/handlers/notebooks.py", startLine = 26, endLine = 29, side = "head" }, t.anchor)
     assert.equal({ { 26, "?", " T1 chat: Why does search no longer filter?" } }, marks(code))
+    -- the line's diff tint stays behind the text
+    assert.equal("combine", vim.api.nvim_buf_get_extmarks(code, ask.ns, 0, -1, { details = true })[1][4].hl_mode)
   end)
 
   it(":w in the transcript sends nothing", function()
