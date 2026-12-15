@@ -16,14 +16,16 @@ follow [Semantic Versioning](https://semver.org/).
   lists every key in a float, on changed files and in the panel.
 - `:Purr prs` picks a PR from `gh pr list` (review requested first, then your
   own), with the open comments of those you already reviewed. A PR opened
-  without a guide offers to write one; the new `guide` option (`"ask"`,
-  `"auto"` or `false`) controls that.
+  without a guide offers to write one, with a choice of model (`guide_model`
+  first); the new `guide` option (`"ask"`, `"auto"` or `false`) controls that.
 - `:Purr guide [model]` writes the guide from Neovim: a background, read-only
   `claude -p` run (`guide_model`, default `opus`) given the target, the files
   changed and the whole diff, so it needs no `gh`, `git` or shell
   permissions. The answer is validated, sent back once with its errors, and
   written to `guide.json` (a rejected one to `guide.rejected.json`). The
-  panel's status line shows its progress.
+  panel's status line shows its progress, as does `:Purr guide` again while
+  it runs (before offering to stop it), and `require("purr.guidegen").status()`
+  for your own statusline.
 
 - A PR or branch that isn't checked out opens in a throwaway git worktree
   (`.purr/<key>/wt`), in a tab page of its own whose directory is the
