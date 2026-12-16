@@ -62,6 +62,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `:Purr <pr>` and `:Purr prs` no longer freeze Neovim while `gh` and
+  `git fetch` run: they run in the background ("fetching PR #n…") and the
+  review opens when they are done. A second `:Purr <pr>` meanwhile is
+  ignored.
 - The panel's files view starts with a header (the target, files or
   sections viewed, open findings and comments) instead of a `0/8 viewed`
   footer; the current file or section is marked `▸`. The panel windows use

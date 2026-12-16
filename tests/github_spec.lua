@@ -125,7 +125,10 @@ end
 
 describe("a PR review with GitHub threads", function()
   purr.setup({ guide = false })
-  local s = assert(purr.open({ "#12" }, dir))
+  purr.close()
+  purr.open({ "#12" }, dir) -- gh pr view runs in the background
+  vim.wait(5000, function() return purr.session ~= nil end)
+  local s = assert(purr.session)
 
   it("fetches them in the background, keeps a copy and draws them on their lines", function()
     assert.truthy(vim.wait(5000, function() return s.github ~= nil end), "fetched")

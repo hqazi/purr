@@ -19,6 +19,9 @@ end
 vim.cmd("runtime plugin/purr.lua")
 local notify = purr.notify
 purr.notify = function() end
+-- no guide offer: waiting for a PR's session would run its prompt
+local guide = purr.config.guide
+purr.config.guide = false
 
 local function open(args)
   local cwd = vim.fn.getcwd()
@@ -28,6 +31,8 @@ local function open(args)
   vim.cmd("enew")
   vim.cmd("Purr " .. (args or ""))
   vim.fn.chdir(cwd)
+  -- a PR's gh pr view runs in the background
+  vim.wait(5000, function() return purr.session ~= nil end)
   return panel.state.pst
 end
 local function keys(k) vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(k, true, false, true), "mx", false) end
@@ -208,3 +213,4 @@ end)
 
 vim.fn.delete(dir, "rf")
 purr.notify = notify
+purr.config.guide = guide

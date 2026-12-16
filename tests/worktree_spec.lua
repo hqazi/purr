@@ -30,7 +30,7 @@ purr.notify = function() end
 vim.cmd("runtime plugin/purr.lua")
 vim.cmd("Purr close")
 local config = purr.config
-purr.setup({ claude = stub, panel_width = 30 })
+purr.setup({ claude = stub, panel_width = 30, guide = false })
 vim.cmd("silent! tabonly | silent! only | enew")
 local cwd = vim.fn.getcwd()
 
@@ -175,7 +175,9 @@ describe("a PR that isn't checked out", function()
   vim.fn.system({ "git", "-C", dir, "remote", "add", "origin", dir })
 
   it("opens the overview over the worktree tab; :Purr close closes both", function()
+    purr.close()
     vim.cmd("Purr 12")
+    vim.wait(5000, function() return purr.session ~= nil end)
     local pwt = dir .. "/.purr/pr-12/wt"
     assert.equal(pwt, purr.session.top)
     assert.equal(3, #vim.api.nvim_list_tabpages())

@@ -103,6 +103,10 @@ where you can.
    validates the guide.
    `guide.order` puts `files` into review order, and `guide.sections` maps
    guide sections onto diff hunks. It has no UI; tests call it directly.
+   `:Purr` uses `init.prepare_async`, the same steps with a PR's network
+   part (`target.fetch_pr`: `gh pr view`, a fetch of a missing base or
+   head) in the background; `target.resolve_pr` does the rest. The CLI and
+   `:Purr refresh` stay synchronous.
 2. `load` (in `init.lua`) adds `review` (from `review.json`),
    the viewed model, `from_disk` (whether head-side lines are the files on
    disk, i.e. the working tree or the checked-out commit) and the chat

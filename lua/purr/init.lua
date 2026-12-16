@@ -74,15 +74,9 @@ local function notify(msg, level)
 end
 M.notify = notify
 
---- Resolve `words` (a target, §3) in `cwd`, add the exclude entry, write
---- target.json and compute the diff. Returns
---- { top, home, target, files, sections, warnings, guide, guide_result } or nil and
---- an error. `top` is where the code is, `home` the checkout that holds
---- `.purr/` (the same unless the review has a worktree). `files` are in review order (guide.order); `sections` is
---- guide.sections over them (nil without guide sections; guide.steps(sections)
---- is the section-hunk reading order); `guide` is nil when absent or invalid,
---- `guide_result` its { errors, warnings }. No UI.
-function M.prepare(cwd, words)
+--- The first, local step of `prepare`: the checkout that holds `.purr/` and
+--- the parsed spec, or nil and an error.
+local function parse_target(cwd, words)
   local here = git.toplevel(cwd)
   if not here then return nil, "not in a git checkout" end
   local home, wkey = store.home(here)
@@ -95,8 +89,11 @@ function M.prepare(cwd, words)
   if not spec then return nil, perr end
   local ok, xerr = store.ensure_exclude(home)
   if not ok then return nil, xerr end
-  local t, warnings = target.resolve(home, spec)
-  if not t then return nil, warnings end
+  return home, spec
+end
+
+--- The last step of `prepare`, once target `t` is resolved: the worktree, the diff, target.json and the guide.
+local function finish_prepare(home, t, warnings)
   local top = home
   if M.config.worktree and target.needs_worktree(home, t) then
     top = store.worktree(home, t.key)
@@ -114,6 +111,42 @@ function M.prepare(cwd, words)
   files = guide.order(g, files)
   return { top = top, home = home, target = t, files = files, sections = guide.sections(g, files), warnings = warnings,
     guide = g, guide_result = gres }
+end
+
+--- Resolve `words` (a target, §3) in `cwd`, add the exclude entry, write
+--- target.json and compute the diff. Returns
+--- { top, home, target, files, sections, warnings, guide, guide_result } or nil and
+--- an error. `top` is where the code is, `home` the checkout that holds
+--- `.purr/` (the same unless the review has a worktree). `files` are in review order (guide.order); `sections` is
+--- guide.sections over them (nil without guide sections; guide.steps(sections)
+--- is the section-hunk reading order); `guide` is nil when absent or invalid,
+--- `guide_result` its { errors, warnings }. No UI.
+function M.prepare(cwd, words)
+  local home, spec = parse_target(cwd, words)
+  if not home then return nil, spec end
+  local t, warnings = target.resolve(home, spec)
+  if not t then return nil, warnings end
+  return finish_prepare(home, t, warnings)
+end
+
+--- `prepare` with the network part of a PR (`gh pr view`, a fetch) in the
+--- background: `cb(s)` or `cb(nil, err)`. For a PR it returns the PR's number
+--- and calls `cb` later, on the main loop; for anything else `cb` has been called when it returns.
+function M.prepare_async(cwd, words, cb)
+  local home, spec = parse_target(cwd, words)
+  if not home then return cb(nil, spec) end
+  if spec.kind ~= "pr" then
+    local t, warnings = target.resolve(home, spec)
+    if not t then return cb(nil, warnings) end
+    return cb(finish_prepare(home, t, warnings))
+  end
+  target.fetch_pr(home, spec, function(pr, err)
+    if not pr then return cb(nil, err) end
+    local t, warnings = target.resolve_pr(home, pr)
+    if not t then return cb(nil, warnings) end
+    cb(finish_prepare(home, t, warnings))
+  end)
+  return spec.number
 end
 
 --- Fill in the review, the viewed marks (model), from_disk and the chats.
@@ -140,20 +173,12 @@ function M.fetch_github()
   end)
 end
 
---- :Purr [target]: resolve (in `cwd`, default the current directory) and start
---- the session: overlay on, the panel on the right, the first file in review
---- order in the current window; for a PR, the overview in its tab on top. `:Purr` with a session open goes back to the
---- current file.
-function M.open(words, cwd)
-  words = words or {}
+--- The PR `:Purr` is fetching in the background, if any.
+local fetching
+
+--- Start session `s` from `prepare` (or report `err`): the UI, the watcher, the GitHub threads.
+local function start(s, err, words)
   local ov = require("purr.overlay")
-  if M.session and #words == 0 and not cwd then
-    local tab = M.session.tab
-    if tab and vim.api.nvim_tabpage_is_valid(tab) then vim.api.nvim_set_current_tabpage(tab) end
-    ov.open_file(ov.current() or 1)
-    return M.session
-  end
-  local s, err = M.prepare(cwd or vim.fn.getcwd(), words)
   if not s then return notify(err, vim.log.levels.ERROR) end
   s.args = words
   for _, w in ipairs(s.warnings) do notify(w, vim.log.levels.WARN) end
@@ -177,6 +202,40 @@ function M.open(words, cwd)
   M.fetch_github()
   M.offer_guide(s)
   return s
+end
+
+--- :Purr [target]: resolve (in `cwd`, default the current directory) and start
+--- the session: overlay on, the panel on the right, the first file in review
+--- order in the current window; for a PR, the overview in its tab on top. `:Purr` with a session open goes back to the
+--- current file. A PR's `gh pr view` and fetch run in the background: then it
+--- returns at once and the session starts when they are done.
+function M.open(words, cwd)
+  words = words or {}
+  local ov = require("purr.overlay")
+  if M.session and #words == 0 and not cwd then
+    local tab = M.session.tab
+    if tab and vim.api.nvim_tabpage_is_valid(tab) then vim.api.nvim_set_current_tabpage(tab) end
+    ov.open_file(ov.current() or 1)
+    return M.session
+  end
+  local spec = fetching and target.parse(words)
+  if spec and spec.kind == "pr" then
+    return M.notify(("already fetching PR #%d…"):format(fetching), vim.log.levels.WARN)
+  end
+  local before, async, result = M.session, false, nil
+  local number = M.prepare_async(cwd or vim.fn.getcwd(), words, function(s, err)
+    if async then
+      fetching = nil
+      -- another session opened while this one was fetching: it wins
+      if M.session and M.session ~= before then return end
+    end
+    result = start(s, err, words)
+  end)
+  if number then
+    async, fetching = true, number
+    M.notify(("fetching PR #%d…"):format(number))
+  end
+  return result
 end
 
 --- The PRs whose guide was already offered this Neovim session, by key.
@@ -210,18 +269,19 @@ function M.prs()
   local top = git.toplevel(vim.fn.getcwd())
   if not top then return notify("not in a git checkout", vim.log.levels.ERROR) end
   local home = store.home(top)
-  local groups, err = target.pr_list(top)
-  if not groups then return notify(err, vim.log.levels.ERROR) end
-  local open = {}
-  for _, e in ipairs(store.reviews(home)) do
-    if e.target.kind == "pr" then open[e.target.number] = e.open end
-  end
-  local rows = target.pr_rows(groups, { open = open })
-  if #rows == 0 then return notify("no open PRs for you here") end
-  vim.ui.select(rows, { prompt = "purr PRs (review requested first)", format_item = function(r) return r.text end },
-    function(row)
-      if row then M.open({ tostring(row.number) }) end
-    end)
+  target.pr_list_async(top, function(groups, err)
+    if not groups then return notify(err, vim.log.levels.ERROR) end
+    local open = {}
+    for _, e in ipairs(store.reviews(home)) do
+      if e.target.kind == "pr" then open[e.target.number] = e.open end
+    end
+    local rows = target.pr_rows(groups, { open = open })
+    if #rows == 0 then return notify("no open PRs for you here") end
+    vim.ui.select(rows, { prompt = "purr PRs (review requested first)", format_item = function(r) return r.text end },
+      function(row)
+        if row then M.open({ tostring(row.number) }) end
+      end)
+  end)
 end
 
 --- Say what is wrong with the guide, if anything.

@@ -57,40 +57,75 @@ function M.key(top, spec)
   return store.key({ kind = "branch", branch = b })
 end
 
---- Run `gh <args>` in `top` and decode its JSON: the value, or nil and an error
---- ("gh is needed …" when it can't run, else "gh <what>: <stderr>").
-local function gh_json(top, args, what)
-  table.insert(args, 1, "gh")
-  local ok, res = pcall(function() return vim.system(args, { cwd = top, text = true }):wait() end)
-  if not ok then return nil, "gh is needed for PR targets: " .. tostring(res) end
+local GH_MISSING = "gh is needed for PR targets: "
+
+--- Decode a finished `gh` run: the JSON value, or nil and "gh <what>: <stderr>".
+local function gh_decode(res, what)
   if res.code ~= 0 then return nil, "gh " .. what .. ": " .. vim.trim(res.stderr or "") end
   local dok, out = pcall(vim.json.decode, res.stdout)
   if not dok or type(out) ~= "table" then return nil, "gh " .. what .. ": unreadable output" end
   return out
 end
 
-local function gh_pr(top, spec)
+--- Run `gh <args>` in `top` and decode its JSON: the value, or nil and an error
+--- ("gh is needed …" when it can't run, else "gh <what>: <stderr>").
+local function gh_json(top, args, what)
+  local ok, res = pcall(function() return vim.system(vim.list_extend({ "gh" }, args), { cwd = top, text = true }):wait() end)
+  if not ok then return nil, GH_MISSING .. tostring(res) end
+  return gh_decode(res, what)
+end
+
+--- `gh_json` in the background: `cb(value)` or `cb(nil, err)`, on the main loop.
+local function gh_json_async(top, args, what, cb)
+  local ok, err = pcall(vim.system, vim.list_extend({ "gh" }, args), { cwd = top, text = true }, function(res)
+    vim.schedule(function() cb(gh_decode(res, what)) end)
+  end)
+  if not ok then vim.schedule(function() cb(nil, GH_MISSING .. tostring(err)) end) end
+end
+
+local function pr_view_args(spec)
   local args = { "pr", "view", tostring(spec.number), "--json",
     "number,title,body,url,author,baseRefName,headRefName,headRefOid,state" }
   if spec.repo then vim.list_extend(args, { "--repo", spec.repo }) end
-  return gh_json(top, args, "pr view")
+  return args
 end
 
 local PR_FIELDS = "number,title,author,headRefName,isDraft,updatedAt,reviewDecision"
+
+--- The `pr list` groups: the ones that wait for your review first, then your own.
+local PR_GROUPS = { { "review requested", "--search", "review-requested:@me" }, { "yours", "--author", "@me" } }
+
+local function pr_list_args(g)
+  return vim.list_extend({ "pr", "list", "--json", PR_FIELDS }, { unpack(g, 2) })
+end
 
 --- The open PRs to pick from, in `top`'s repository: { { label, prs }, … } with
 --- the ones that wait for your review first, then your own. Or nil and an error.
 function M.pr_list(top)
   local groups = {}
-  for _, g in ipairs({ { "review requested", "--search", "review-requested:@me" },
-    { "yours", "--author", "@me" } }) do
-    local args = { "pr", "list", "--json", PR_FIELDS }
-    vim.list_extend(args, { unpack(g, 2) })
-    local prs, err = gh_json(top, args, "pr list")
+  for _, g in ipairs(PR_GROUPS) do
+    local prs, err = gh_json(top, pr_list_args(g), "pr list")
     if not prs then return nil, err end
     table.insert(groups, { label = g[1], prs = prs })
   end
   return groups
+end
+
+--- `pr_list` without blocking: both `gh pr list` calls run at once, and
+--- `cb(groups)` or `cb(nil, err)` is called once, on the main loop, when both are done.
+function M.pr_list_async(top, cb)
+  local groups, errs, left = {}, {}, #PR_GROUPS
+  for i, g in ipairs(PR_GROUPS) do
+    gh_json_async(top, pr_list_args(g), "pr list", function(prs, err)
+      groups[i], errs[i] = prs and { label = g[1], prs = prs }, err
+      left = left - 1
+      if left > 0 then return end
+      for j = 1, #PR_GROUPS do
+        if errs[j] then return cb(nil, errs[j]) end
+      end
+      cb(groups)
+    end)
+  end
 end
 
 --- Days since 1970-01-01 of a civil date (no time zones involved).
@@ -144,37 +179,72 @@ local function merge_base(top, base_ref, head)
   return git.merge_base(top, base_ref, head)
 end
 
+--- The `git fetch` arguments that bring PR `pr`'s base and head (from `gh pr
+--- view`) into `top`, for the ones that are not here yet.
+local function pr_fetches(top, pr)
+  local list = {}
+  local base_ref = "origin/" .. pr.baseRefName
+  if not git.rev_parse(top, base_ref) then
+    table.insert(list, { "fetch", "--quiet", "origin", ("+refs/heads/%s:refs/remotes/%s"):format(pr.baseRefName, base_ref) })
+  end
+  if not git.rev_parse(top, pr.headRefOid) then
+    table.insert(list, { "fetch", "--quiet", "origin", ("refs/pull/%d/head"):format(pr.number) })
+  end
+  return list
+end
+
+--- The network part of resolving a PR spec, in the background: `gh pr view`,
+--- then a fetch of its base or head when missing. `cb(pr)` (gh's answer) or
+--- `cb(nil, err)`, on the main loop. `resolve_pr` does the rest.
+function M.fetch_pr(top, spec, cb)
+  gh_json_async(top, pr_view_args(spec), "pr view", function(pr, err)
+    if not pr then return cb(nil, err) end
+    local fetches = pr_fetches(top, pr)
+    local function step(i)
+      if i > #fetches then return cb(pr) end
+      local cmd = vim.list_extend({ "git" }, fetches[i])
+      local ok = pcall(vim.system, cmd, { cwd = top, text = true }, function()
+        vim.schedule(function() step(i + 1) end)
+      end)
+      if not ok then step(i + 1) end
+    end
+    step(1)
+  end)
+end
+
+--- The local part of resolving a PR: `pr` is `gh pr view`'s answer, its
+--- commits fetched. Returns the target and warnings, or nil and an error (see `resolve`).
+function M.resolve_pr(top, pr)
+  local base_ref = "origin/" .. pr.baseRefName
+  if not git.rev_parse(top, base_ref) then return nil, "base " .. base_ref .. " is missing and could not be fetched" end
+  if not git.rev_parse(top, pr.headRefOid) then
+    return nil, ("PR #%d head %s is not here and could not be fetched from origin"):format(pr.number,
+      pr.headRefOid:sub(1, 7))
+  end
+  local base, err = merge_base(top, base_ref, pr.headRefOid)
+  if not base then return nil, err end
+  local author = type(pr.author) == "table" and pr.author.login or pr.author
+  return {
+    kind = "pr", key = store.key({ kind = "pr", number = pr.number }), number = pr.number,
+    base = base, baseRef = base_ref, head = pr.headRefOid, headOid = pr.headRefOid,
+    branch = pr.headRefName, title = pr.title, body = pr.body, url = pr.url, author = author,
+    state = type(pr.state) == "string" and pr.state:lower() or nil,
+  }, {}
+end
+
 --- Resolve a parsed spec in `top` to the target written to target.json:
 ---   { kind, key, base, baseRef, head?, number?, branch?, title?, body?,
 ---     url?, author?, headOid?, state? }
 --- `head` is a commit; without it the head is the working tree. Also returns
---- a list of warnings. On failure: nil and an error.
+--- a list of warnings. On failure: nil and an error. Blocks on `gh` and
+--- `git fetch` for a PR; `fetch_pr` and `resolve_pr` are the non-blocking way.
 function M.resolve(top, spec)
   local warnings = {}
   if spec.kind == "pr" then
-    local pr, err = gh_pr(top, spec)
+    local pr, err = gh_json(top, pr_view_args(spec), "pr view")
     if not pr then return nil, err end
-    local base_ref = "origin/" .. pr.baseRefName
-    if not git.rev_parse(top, base_ref) then
-      git.run({ "fetch", "--quiet", "origin", ("+refs/heads/%s:refs/remotes/%s"):format(pr.baseRefName, base_ref) }, top)
-      if not git.rev_parse(top, base_ref) then return nil, "base " .. base_ref .. " is missing and could not be fetched" end
-    end
-    if not git.rev_parse(top, pr.headRefOid) then
-      git.run({ "fetch", "--quiet", "origin", ("refs/pull/%d/head"):format(pr.number) }, top)
-      if not git.rev_parse(top, pr.headRefOid) then
-        return nil, ("PR #%d head %s is not here and could not be fetched from origin"):format(pr.number,
-          pr.headRefOid:sub(1, 7))
-      end
-    end
-    local base, err2 = merge_base(top, base_ref, pr.headRefOid)
-    if not base then return nil, err2 end
-    local author = type(pr.author) == "table" and pr.author.login or pr.author
-    return {
-      kind = "pr", key = store.key({ kind = "pr", number = pr.number }), number = pr.number,
-      base = base, baseRef = base_ref, head = pr.headRefOid, headOid = pr.headRefOid,
-      branch = pr.headRefName, title = pr.title, body = pr.body, url = pr.url, author = author,
-      state = type(pr.state) == "string" and pr.state:lower() or nil,
-    }, warnings
+    for _, args in ipairs(pr_fetches(top, pr)) do git.run(args, top) end
+    return M.resolve_pr(top, pr)
   end
 
   local default = spec.base or git.default_branch(top)
