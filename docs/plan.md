@@ -60,9 +60,9 @@ branch, and delete this file when the last one does (move anything left to
 
 | | Task | Size | Wave | Depends on | Mostly touches |
 |---|---|---|---|---|---|
-| [ ] | [P1 Safe review removal](#p1-safe-review-removal) | S | 1 | | `init.lua` (`remove`, `reviews`, `clean`), `git.lua`, `store.lua`, `cli.lua` (`clean`) |
-| [ ] | [P2 `gh` and fetch in the background](#p2-gh-and-fetch-in-the-background) | M | 1 | | `target.lua`, `init.lua` (`open`, `prs`) |
-| [ ] | [P3 Shared helpers and one dispatch table](#p3-shared-helpers-and-one-dispatch-table) | M | 1 | | new `util.lua`, `hl.lua`, the UI modules' `set_hl`, `init.lua` (`command`, `complete`), `plugin/purr.lua` |
+| [x] | [P1 Safe review removal](#p1-safe-review-removal) | S | 1 | | `init.lua` (`remove`, `reviews`, `clean`), `git.lua`, `store.lua`, `cli.lua` (`clean`) |
+| [x] | [P2 `gh` and fetch in the background](#p2-gh-and-fetch-in-the-background) | M | 1 | | `target.lua`, `init.lua` (`open`, `prs`) |
+| [x] | [P3 Shared helpers and one dispatch table](#p3-shared-helpers-and-one-dispatch-table) | M | 1 | | new `util.lua`, `hl.lua`, the UI modules' `set_hl`, `init.lua` (`command`, `complete`), `plugin/purr.lua` |
 | [ ] | [P4 The dashboard](#p4-the-dashboard) | L | 2 | P1, P2, P3 | new `dashboard.lua`, `init.lua` (subcommands) |
 | [ ] | [P5 Panel polish](#p5-panel-polish) | S | 2 | P3 | `tree.lua`, `panel.lua`, `ask.lua` (`title_bar`) |
 | [ ] | [P6 Split `overlay.lua`](#p6-split-overlaylua) | M | 3 | P3, P5 | `overlay.lua` → `lua/purr/overlay/` |
