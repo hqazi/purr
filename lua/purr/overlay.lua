@@ -1,8 +1,8 @@
 -- The review view: the diff drawn over any buffer of a changed file, the file
 -- keys, and next / previous / viewed in review order. Two layouts: inline
 -- (added lines tinted, removed lines as virtual lines) and side by side (the
--- base version in a window on the left, both in diff mode). `marks`,
--- `map_line` and `order` are pure.
+-- base version in a window on the left, both in diff mode). `marks` and
+-- `map_line` are pure.
 local git = require("purr.git")
 local model = require("purr.model")
 
@@ -22,15 +22,6 @@ local function cm() return require("purr.comments") end
 local function notify(msg, level) purr().notify(msg, level) end
 
 -- Pure -------------------------------------------------------------------------------
-
---- Review order: indices into `s.files`, which init.prepare already sorts
---- by guide.order (file order without a guide). With guide sections,
---- ]] / [[ walk guide.steps(s.sections) instead (step_sections).
-function M.order(s)
-  local out = {}
-  for i in ipairs(s.files) do table.insert(out, i) end
-  return out
-end
 
 --- The overlay of parsed file `f` on a buffer of its `side` ("head" or
 --- "base") with `line_count` lines. Returns { tint = { [row] = group },
@@ -164,10 +155,9 @@ end
 --- Head line for base line `n` of `f`.
 function M.base_to_head(f, n) return M.map_line(f, "base", n) end
 
---- `purr 3/9 · path · M +42 −7 · ✓`
+--- `purr 3/9 · path · M +42 −7 · ✓` (`s.files` is in review order: init.prepare sorts it by guide.order).
 function M.echo_line(s, i)
-  local f, pos = s.files[i], 0
-  for k, j in ipairs(M.order(s)) do if j == i then pos = k end end
+  local f, pos = s.files[i], i
   local e = s.model and s.model.files[i]
   local mark = e and (e.viewed == "viewed" and " · ✓" or e.viewed == "changed" and " · changed since viewed") or ""
   return ("purr %d/%d · %s · %s +%d −%d%s"):format(pos, #s.files, f.path, model.letter(f), f.added, f.removed, mark)
@@ -214,7 +204,6 @@ end
 --- finding, "g" for a GitHub thread (the `kind` comments.is_collapsed takes).
 local is_finding = setmetatable({}, { __mode = "k" })
 
---- A box's virtual lines for comment or finding `c`.
 --- Extend each of the virtual lines `virt` to the full screen width with
 --- its last chunk's highlight, so a box's background runs to the window's
 --- edge like the line tints around it (the text stays wrapped narrower).
@@ -324,7 +313,6 @@ function M.mark(buf)
     for row in pairs(ch.deleted) do set(row, { sign_text = "▁", sign_hl_group = "PurrDeletedSign", priority = 10 }) end
     return M.pad()
   end
-  cm().set_hl()
   local marks = file_marks(f, side, n)
   local rows = place_comments(st, f, side, marks, n)
   for row, group in pairs(marks.tint) do
@@ -614,17 +602,7 @@ function M.open_file(i, line, quiet)
     vim.api.nvim_win_set_buf(w, show_buf(s, f, "head"))
   end
   M.mark(vim.api.nvim_get_current_buf())
-  local h = f.hunks[1]
-  local l = line or (h and (f.status == "deleted" and h.base.start or math.max(h.head.start, 1))) or 1
-  -- the first changed line of the hunk, past its context
-  if not line and h and f.status ~= "deleted" then
-    local new = h.head.start
-    for _, x in ipairs(h.lines) do
-      local c = x:sub(1, 1)
-      if c == "+" or c == "-" then l = new; break end
-      if c ~= "\\" then new = new + 1 end
-    end
-  end
+  local l = line or M.hunk_line(f, 1)
   pcall(vim.api.nvim_win_set_cursor, w, { math.max(1, math.min(l, vim.api.nvim_buf_line_count(0))), 0 })
   st.current = i
   require("purr.panel").follow()
@@ -660,8 +638,6 @@ function section_header(s, p, buf, scroll)
   M.state.header = { buf = buf, p = p }
   if not M.state.on then return M.pad() end
   local sec = s.sections[p.section]
-  M.set_highlights()
-  cm().set_hl()
   local row = math.max(M.hunk_line(s.files[p.file], p.hunk) - 1, 0)
   M.state.header.row = row
   local virt = M.full(cm().section_box(sec, box_width(buf), cm().is_collapsed(s, sec, "s")))
@@ -798,11 +774,9 @@ function M.step_hunk(dir)
       end
     end
   end
-  local order, cur = M.order(s), i or M.current()
-  local pos = 0
-  for k, j in ipairs(order) do if j == cur then pos = k end end
-  if pos == 0 then pos = dir > 0 and 0 or #order + 1 end
-  local nxt = order[pos + dir]
+  -- `s.files` is in review order
+  local pos = i or M.current() or (dir > 0 and 0 or #s.files + 1)
+  local nxt = s.files[pos + dir] and pos + dir
   if not nxt then return notify(dir > 0 and "last change in review order" or "first change in review order") end
   local f = s.files[nxt]
   local lines = M.change_lines(f, f.status == "deleted" and "base" or "head")
@@ -817,11 +791,9 @@ function M.viewed()
   if not i then return notify("no file of this review here", vim.log.levels.WARN) end
   local mark = purr().set_viewed(i)
   if not mark then return M.echo(i) end
-  local order = M.order(st.session)
-  local pos = 0
-  for k, j in ipairs(order) do if j == i then pos = k end end
-  for k = 1, #order - 1 do
-    local j = order[(pos + k - 1) % #order + 1]
+  local n = #st.session.files
+  for k = 1, n - 1 do
+    local j = (i + k - 1) % n + 1
     if st.session.model.files[j].viewed ~= "viewed" then return M.open_file(j) end
   end
   notify("all files viewed")
@@ -1068,7 +1040,7 @@ end
 
 --- Start the overlay for session `s`: autocmds on every buffer, mark the loaded ones.
 function M.start(s)
-  M.set_highlights()
+  require("purr.hl").setup()
   local layout = purr().config.layout
   if not vim.tbl_contains(M.layouts, layout) then
     notify(("layout %q: use %s"):format(tostring(layout), table.concat(M.layouts, " or ")), vim.log.levels.WARN)
@@ -1123,74 +1095,5 @@ function M.stop()
   end
   M.state = nil
 end
-
--- Highlights ---------------------------------------------------------------------
-
-local hl = require("purr.hl")
-
-M.blend = hl.blend
-
---- The backgrounds of the diff tints from the theme's own colours:
---- `colors` = { normal = Normal's bg, add / del / change = the colour of an
---- added / removed / changed line, termguicolors = bool }. A colour that is
---- nil leaves its groups out (they link to the Diff* groups); without
---- 'termguicolors' there is nothing to mix.
-function M.tint_spec(colors)
-  if not colors.termguicolors then return {} end
-  local function mix(c, alpha)
-    return c and M.blend(c, colors.normal, alpha) or nil
-  end
-  local out = {}
-  local function put(name, c, alpha) out[name] = mix(c, alpha) end
-  put("PurrAdded", colors.add, 0.18)
-  put("PurrAddedText", colors.add, 0.35)
-  put("PurrAddedNr", colors.add, 0.30)
-  put("PurrRemoved", colors.del, 0.18)
-  put("PurrRemovedText", colors.del, 0.35)
-  put("PurrRemovedNr", colors.del, 0.30)
-  put("PurrChanged", colors.change, 0.18)
-  put("PurrChangedNr", colors.change, 0.30)
-  return out
-end
-
---- The theme colours `tint_spec` mixes: foregrounds that every theme defines
---- strongly, then the Diff groups, then the diagnostic colours.
-function M.theme_colors()
-  return {
-    normal = hl.normal_bg(),
-    termguicolors = vim.o.termguicolors,
-    add = hl.first("fg", { "Added", "DiffAdd" }) or hl.first("bg", { "DiffAdd" }) or hl.first("fg", { "DiagnosticOk" }),
-    del = hl.first("fg", { "Removed", "DiffDelete" }) or hl.first("bg", { "DiffDelete" }) or hl.first("fg", { "DiagnosticError" }),
-    change = hl.first("fg", { "Changed", "DiffChange" }) or hl.first("bg", { "DiffChange" }) or hl.first("fg", { "DiagnosticWarn" }),
-  }
-end
-
-function M.set_highlights()
-  local function set(name, spec, link)
-    spec = (next(spec) or not link) and spec or { link = link }
-    spec.default = true
-    vim.api.nvim_set_hl(0, name, spec)
-  end
-  local t = M.tint_spec(M.theme_colors())
-  set("PurrAdded", { bg = t.PurrAdded }, "DiffAdd")
-  set("PurrChanged", { bg = t.PurrChanged }, "DiffChange")
-  set("PurrDeletedSign", { fg = hl.get("DiagnosticError").fg }, "DiffDelete")
-  set("PurrRemoved", { bg = t.PurrRemoved }, "DiffDelete")
-  set("PurrAddedText", { bg = t.PurrAddedText }, "DiffText")
-  set("PurrRemovedText", { bg = t.PurrRemovedText }, "DiffText")
-  -- number column of a tinted line
-  set("PurrAddedNr", { bg = t.PurrAddedNr }, "LineNr")
-  set("PurrRemovedNr", { bg = t.PurrRemovedNr }, "LineNr")
-  set("PurrChangedNr", { bg = t.PurrChangedNr }, "LineNr")
-  local fill = hl.tint(hl.get("Normal").fg, 0.04)
-  set("PurrFiller", fill and { fg = hl.get("NonText").fg, bg = fill } or {}, "NonText")
-  vim.api.nvim_set_hl(0, "PurrSectionWhy", { link = "Normal", default = true })
-  vim.api.nvim_set_hl(0, "PurrSectionCheck", { link = "DiagnosticInfo", default = true })
-end
-
-vim.api.nvim_create_autocmd("ColorScheme", {
-  group = vim.api.nvim_create_augroup("purr.overlay.hl", {}),
-  callback = function() M.set_highlights() end,
-})
 
 return M

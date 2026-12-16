@@ -234,30 +234,10 @@ end
 
 -- Panel ----------------------------------------------------------------------------------
 
-local function set_hl()
-  local function set(name, link) vim.api.nvim_set_hl(0, name, { link = link, default = true }) end
-  set("PurrTreeOverview", "Title")
-  set("PurrTreeDir", "Directory")
-  set("PurrTreeStatusA", "Added")
-  set("PurrTreeStatusU", "Added")
-  set("PurrTreeStatusM", "Changed")
-  set("PurrTreeStatusR", "Changed")
-  set("PurrTreeStatusD", "Removed")
-  set("PurrTreeTarget", "Title")
-  set("PurrTreeCurrent", "DiagnosticInfo")
-  set("PurrTreeViewed", "DiagnosticOk")
-  set("PurrTreeChanged", "DiagnosticWarn")
-  set("PurrTreeCount", "DiagnosticInfo")
-  set("PurrTreeDim", "Comment")
-  set("PurrTreeGroup", "Statement")
-  set("PurrTreeSection", "Title")
-end
-
 --- Redraw the tree into `st.tree.buf` (the panel's state; keeps the cursor line).
 function M.render(st)
   local tr = st.tree
   if not (tr and tr.buf and vim.api.nvim_buf_is_valid(tr.buf)) then return end
-  set_hl()
   local ov = require("purr.overlay")
   local step = tr.sections and ov.current_step()
   local sess = st.session
@@ -269,15 +249,7 @@ function M.render(st)
   vim.bo[tr.buf].modifiable = true
   vim.api.nvim_buf_set_lines(tr.buf, 0, -1, false, t.lines)
   vim.bo[tr.buf].modifiable = false
-  vim.api.nvim_buf_clear_namespace(tr.buf, ns, 0, -1)
-  for _, h in ipairs(t.hls) do
-    vim.api.nvim_buf_set_extmark(tr.buf, ns, h[1], h[2], { end_col = h[3], hl_group = h[4] })
-  end
+  require("purr.util").apply_hls(tr.buf, ns, t.hls)
 end
-
-vim.api.nvim_create_autocmd("ColorScheme", {
-  group = vim.api.nvim_create_augroup("purr.tree.hl", {}),
-  callback = set_hl,
-})
 
 return M

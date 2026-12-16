@@ -10,18 +10,10 @@ M.views = { "files", "comments", "chat" }
 M.state = nil
 
 local ns = vim.api.nvim_create_namespace("purr.panel")
+local util = require("purr.util")
 
 local function purr() return require("purr") end
 local function ov() return require("purr.overlay") end
-
-local function set_hl()
-  vim.api.nvim_set_hl(0, "PurrPanelNormal", { link = "NormalFloat", default = true })
-  vim.api.nvim_set_hl(0, "PurrPanelCurrent", { link = "Visual", default = true })
-  vim.api.nvim_set_hl(0, "PurrPanelTab", { link = "StatusLineNC", default = true })
-  vim.api.nvim_set_hl(0, "PurrPanelTabActive", { link = "TabLineSel", default = true })
-  vim.api.nvim_set_hl(0, "PurrPanelTitle", { link = "Title", default = true })
-  vim.api.nvim_set_hl(0, "PurrPanelDim", { link = "Comment", default = true })
-end
 
 function M.win()
   local p = M.state
@@ -214,9 +206,7 @@ function M.render()
     vim.bo[cb].modifiable = true
     vim.api.nvim_buf_set_lines(cb, 0, -1, false, lines)
     vim.bo[cb].modifiable = false
-    require("purr.ask").set_hl()
-    vim.api.nvim_buf_clear_namespace(cb, ns, 0, -1)
-    for _, h in ipairs(hls) do vim.api.nvim_buf_set_extmark(cb, ns, h[1], h[2], { end_col = h[3], hl_group = h[4] }) end
+    util.apply_hls(cb, ns, hls)
   end
   M.follow()
 end
@@ -232,7 +222,6 @@ function M.render_comments()
   local w = M.win()
   local width = w and p.view == "comments" and vim.api.nvim_win_get_width(w) - 2 or purr().config.panel_width - 2
   local cm = require("purr.comments")
-  cm.set_hl()
   local lines, hls
   if f then
     local o = cm.file_list(s.review, s.guide and s.guide.findings, f.path, width, s.github and s.github.threads)
@@ -255,10 +244,7 @@ function M.render_comments()
   vim.bo[cv.buf].modifiable = true
   vim.api.nvim_buf_set_lines(cv.buf, 0, -1, false, lines)
   vim.bo[cv.buf].modifiable = false
-  vim.api.nvim_buf_clear_namespace(cv.buf, ns, 0, -1)
-  for _, h in ipairs(hls) do
-    vim.api.nvim_buf_set_extmark(cv.buf, ns, h[1], h[2], { end_col = h[3], hl_group = h[4] })
-  end
+  util.apply_hls(cv.buf, ns, hls)
 end
 
 --- The guide's sections for tree.build ({ sec, viewed }), or nil without sections.
@@ -359,7 +345,7 @@ end
 
 --- Create the panel for session `s` and show `view`.
 function M.open(s, view)
-  set_hl()
+  require("purr.hl").ensure()
   M.close()
   M.state = { view = view, pst = { session = s, model = s.model, review = s.review,
     tree = { collapsed = {}, counts = {} }, comments = {}, overview = {}, chat = {} } }

@@ -59,15 +59,16 @@ its side-by-side layout moved into the real files.
 ```
 bin/purr                 bash CLI → nvim -l lua/purr/cli.lua
 plugin/purr.lua          :Purr command and completion
-lua/purr/init.lua        setup(), defaults, session start/close, :Purr dispatch
+lua/purr/init.lua        setup(), defaults, session start/close, :Purr dispatch (one table, M.commands)
 lua/purr/target.lua      parse targets (pure), resolve base/head, gh pr view
 lua/purr/git.lua         diff parsing (pure) + git calls
 lua/purr/store.lua       .purr paths, exclude entry, target/review/threads I/O, the review list
 lua/purr/guide.lua       guide decode + validate (pure), submit (expand shorthand, merge), review order, sections, steps
 lua/purr/context.lua     `purr context`: the review in a few lines for an agent (pure)
 lua/purr/model.lua       viewed marks: file and section hashes, roll-up (pure)
-lua/purr/hl.lua          colour helpers: blend, tint
-lua/purr/overlay.lua     the review view: overlay, side by side, file keys, ]] / [[ / viewed, highlights
+lua/purr/hl.lua          every Purr* highlight group (hl.setup, one ColorScheme autocmd), colour helpers: blend, tint
+lua/purr/util.lua        small UI helpers: apply_hls, plural, now
+lua/purr/overlay.lua     the review view: overlay, side by side, file keys, ]] / [[ / viewed
 lua/purr/panel.lua       the Purr panel: files / comments / chat views
 lua/purr/tree.lua        file / section tree for the panel (build is pure)
 lua/purr/overview.lua    the overview, a dashboard in its own tab page
@@ -83,6 +84,11 @@ skills/                  Claude Code skills (purr-guide, purr-address); purr-gui
 fixtures/                demo repo builder, demo guide, recorded chat stream
 tests/                   run.lua (tiny runner) + *_spec.lua, golden files
 ```
+
+Highlight groups are all defined in `hl.setup()`, with `default` so themes
+and the user win. It runs at session start (`overlay.start`), and a UI that
+can show before one calls `hl.ensure()`; it creates the one `ColorScheme`
+autocmd that defines them again. Add a new group there, not in a module.
 
 Most modules start with a **pure part** (no Neovim UI, so it can be tested
 directly), followed by the UI that uses it. Keep new logic in the pure part

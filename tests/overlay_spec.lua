@@ -18,20 +18,6 @@ describe("pure", function()
     local tail = { hunks = { { base = { start = 1, count = 2 }, head = { start = 1, count = 1 }, lines = { " a", "-b" } } } }
     assert.equal({ 0, false }, { ov.marks(tail, "head", 1).blocks[1].row, ov.marks(tail, "head", 1).blocks[1].above })
   end)
-  it("tint_spec mixes the theme's own colours into Normal, stronger for words and numbers", function()
-    local c = { normal = 0x000000, add = 0x00ff00, del = 0xff0000, change = 0xffff00, termguicolors = true }
-    local t = ov.tint_spec(c)
-    assert.equal(ov.blend(0x00ff00, 0, 0.18), t.PurrAdded)
-    assert.truthy(t.PurrAddedText > t.PurrAdded and t.PurrAddedNr > t.PurrAdded, "words and numbers are stronger")
-    assert.equal(ov.blend(0xff0000, 0, 0.18), t.PurrRemoved)
-    assert.truthy(t.PurrChanged and t.PurrChangedNr and t.PurrRemovedNr)
-    -- a faint DiffAdd-like colour still gives a tint from the same strength: it is the colour that matters
-    assert.equal(ov.blend(0x1a2b1a, 0x0d1117, 0.18), ov.tint_spec({ normal = 0x0d1117, add = 0x1a2b1a, termguicolors = true }).PurrAdded)
-    -- a theme without a change colour leaves those groups to link to DiffChange
-    local p = ov.tint_spec({ normal = 0, add = 0x00ff00, del = 0xff0000, termguicolors = true })
-    assert.equal({ nil, nil }, { p.PurrChanged, p.PurrChangedNr })
-    assert.equal({}, ov.tint_spec({ normal = 0, add = 0x00ff00, termguicolors = false }))
-  end)
   it("changes: runs of removed and added lines; change_lines and change_marks from them", function()
     assert.equal({ { base = 2, head = 2, removed = 1, added = 1 }, { base = 4, head = 4, removed = 2, added = 0 },
       { base = 7, head = 5, removed = 0, added = 1 } }, ov.changes(f))

@@ -391,44 +391,6 @@ end
 local ns = vim.api.nvim_create_namespace("purr.comments")
 local function notify(msg, level) require("purr").notify(msg, level) end
 
-function M.set_hl()
-  local function set(name, link) vim.api.nvim_set_hl(0, name, { link = link, default = true }) end
-  set("PurrCommentBody", "Normal")
-  set("PurrCommentDim", "Comment")
-  set("PurrCommentReply", "Comment")
-  set("PurrCommentType_issue", "DiagnosticError")
-  set("PurrCommentType_suggestion", "DiagnosticWarn")
-  set("PurrCommentType_question", "DiagnosticInfo")
-  set("PurrCommentType_note", "DiagnosticHint")
-  set("PurrCommentType_praise", "DiagnosticOk")
-  set("PurrFindingTitle", "Bold")
-  set("PurrFindingSuggestion", "DiagnosticOk")
-  set("PurrFindingDim", "Comment")
-  set("PurrFinding_required", "DiagnosticError")
-  set("PurrFinding_optional", "DiagnosticWarn")
-  set("PurrFinding_nit", "DiagnosticHint")
-  set("PurrGuideBar", "DiagnosticInfo")
-  set("PurrGuideSummary", "Comment")
-  set("PurrGuideCheck", "DiagnosticInfo")
-  set("PurrSectionBorder", "DiagnosticInfo")
-  set("PurrSectionTitle", "Title")
-  set("PurrGithub", "Special")
-  -- the background of each box: its colour mixed into Normal (about 10%)
-  local hl = require("purr.hl")
-  local function bg(name, from)
-    vim.api.nvim_set_hl(0, name, { bg = hl.tint(hl.first("fg", { from }), 0.10), default = true })
-  end
-  for _, t in ipairs(M.types) do bg("PurrCommentBg_" .. t, "PurrCommentType_" .. t) end
-  for _, sev in ipairs({ "required", "optional", "nit" }) do bg("PurrFindingBg_" .. sev, "PurrFinding_" .. sev) end
-  bg("PurrSectionBg", "PurrSectionBorder")
-  bg("PurrGithubBg", "PurrGithub")
-end
-
-vim.api.nvim_create_autocmd("ColorScheme", {
-  group = vim.api.nvim_create_augroup("purr.comments.hl", {}),
-  callback = function() M.set_hl() end,
-})
-
 local function guide() return require("purr.guide") end
 
 --- A finding's state for its box: "open", "dismissed" or the promoted comment's id.
@@ -471,7 +433,7 @@ end
 
 --- Open the write float. `opts`: { anchor, type, body, id (edit) }. Returns the float window.
 function M.write(st, opts)
-  M.set_hl()
+  require("purr.hl").ensure()
   local ty = opts.type or "note"
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].buftype, vim.bo[buf].bufhidden, vim.bo[buf].filetype = "acwrite", "wipe", "markdown"
@@ -503,7 +465,7 @@ function M.write(st, opts)
         c.body, c.type = body, state.type
       else
         c = vim.tbl_extend("force", opts.anchor, { id = M.next_id(review.comments), type = state.type, body = body,
-          status = "open", at = os.date("!%Y-%m-%dT%H:%M:%SZ") })
+          status = "open", at = require("purr.util").now() })
         table.insert(review.comments, c)
       end
     end)
@@ -553,7 +515,7 @@ end
 function M.dismiss(st, id)
   change(st, function(review)
     review.dismissed = review.dismissed or {}
-    review.dismissed[id] = not review.dismissed[id] and os.date("!%Y-%m-%dT%H:%M:%SZ") or nil
+    review.dismissed[id] = not review.dismissed[id] and require("purr.util").now() or nil
   end)
 end
 

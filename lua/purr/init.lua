@@ -46,9 +46,6 @@ M.config = vim.deepcopy(M.defaults)
 --- The open review: { top, home, target, files, warnings, args, review, model, from_disk } or nil.
 M.session = nil
 
-M.subcommands = { "next", "prev", "viewed", "overlay", "layout", "comment", "ask", "overview", "panel", "close",
-  "refresh", "clean", "comments", "submit", "chat", "threads", "collapse", "reviews", "guide", "prs" }
-
 --- The keys of `config.file_keys` as mapped (pure): bare ones after `config.prefix`, "" for one that is
 --- off. A value is a full key when it starts with `<`, `]` or `[` or is longer than one key, so
 --- "<localleader>v", "]]" and "gd" are used as written. The exception is a value equal to the action's
@@ -153,7 +150,7 @@ function M.open(words, cwd)
   if M.session and #words == 0 and not cwd then
     local tab = M.session.tab
     if tab and vim.api.nvim_tabpage_is_valid(tab) then vim.api.nvim_set_current_tabpage(tab) end
-    ov.open_file(ov.current() or ov.order(M.session)[1])
+    ov.open_file(ov.current() or 1)
     return M.session
   end
   local s, err = M.prepare(cwd or vim.fn.getcwd(), words)
@@ -175,7 +172,7 @@ function M.open(words, cwd)
   M.watch(s)
   ov.start(s)
   require("purr.panel").open(s, "files")
-  if s.sections then ov.open_step(1) else ov.open_file(ov.order(s)[1]) end
+  if s.sections then ov.open_step(1) else ov.open_file(1) end
   if s.target.kind == "pr" then require("purr.overview").show() end
   M.fetch_github()
   M.offer_guide(s)
@@ -429,66 +426,64 @@ function M.comments()
   vim.cmd("copen")
 end
 
-local needs_session = { next = true, prev = true, viewed = true, overlay = true, comment = true, layout = true,
-  panel = true, overview = true, ask = true, chat = true, threads = true, collapse = true, guide = true }
+local function ov() return require("purr.overlay") end
 
---- :Purr dispatch on its words; `o` = the user command's opts (range, bang).
+--- The :Purr subcommands: `run(words, o)` gets the command's words (the subcommand first) and the user
+--- command's opts; `session`: it needs an open review.
+M.commands = {
+  next = { session = true, desc = "next change in review order", run = function() return ov().step_hunk(1) end },
+  prev = { session = true, desc = "previous change in review order", run = function() return ov().step_hunk(-1) end },
+  viewed = { session = true, desc = "toggle viewed, open the next unviewed", run = function() return ov().viewed() end },
+  overlay = { session = true, desc = "show / hide the diff", run = function() return ov().toggle() end },
+  layout = { session = true, desc = "inline or side by side",
+    run = function(words) return ov().set_layout(words[2]) end },
+  comment = { session = true, desc = "comment on the line, range or file", run = function(_, o)
+    local ranged = (o.range or 0) > 0
+    if o.bang then return ov().comment(nil, nil, true) end
+    return ranged and ov().comment(o.line1, o.line2) or ov().comment()
+  end },
+  ask = { session = true, desc = "ask Claude about the line or range",
+    run = function(words, o) return require("purr.ask").ask(o, table.concat(words, " ", 2)) end },
+  overview = { session = true, desc = "the overview, or back to the review",
+    run = function() return require("purr.overview").toggle() end },
+  panel = { session = true, desc = "show a panel view, or show / hide the panel",
+    run = function(words) return require("purr.panel").toggle(words[2]) end },
+  chat = { session = true, desc = "show / hide the chat", run = function() return require("purr.ask").toggle() end },
+  threads = { session = true, desc = "the chats in the quickfix list", run = function() return require("purr.ask").list() end },
+  collapse = { session = true, desc = "fold the box under the cursor, or all",
+    run = function(_, o) return ov().collapse(o.bang) end },
+  guide = { session = true, desc = "write the guide with Claude",
+    run = function(words) return require("purr.guidegen").start(words[2]) end },
+  close = { desc = "end the session", run = function() return M.close() end },
+  refresh = { desc = "re-diff and reload", run = function()
+    M.refresh()
+    return M.fetch_github()
+  end },
+  clean = { desc = "delete this review's .purr/<key>/", run = function() return M.clean() end },
+  comments = { desc = "the open comments in the quickfix list", run = function() return M.comments() end },
+  reviews = { desc = "pick a review in .purr/ (! removes it)", run = function(_, o) return M.reviews(o.bang) end },
+  prs = { desc = "pick a PR", run = function() return M.prs() end },
+  submit = { desc = "post the review to GitHub", run = function() return require("purr.submit").open() end },
+}
+
+--- The subcommands' names, sorted.
+M.subcommands = vim.tbl_keys(M.commands)
+table.sort(M.subcommands)
+
+--- :Purr dispatch on its words; `o` = the user command's opts (range, bang). An unknown first word is a target.
 function M.command(words, o)
   o = o or {}
   local sub = words[1]
   -- `:Purr comment!` means `:Purr! comment`
-  if sub and #sub > 1 and sub:sub(-1) == "!" and vim.tbl_contains(M.subcommands, sub:sub(1, -2)) then
+  if sub and #sub > 1 and sub:sub(-1) == "!" and M.commands[sub:sub(1, -2)] then
     sub = sub:sub(1, -2)
     words = vim.list_extend({ sub }, words, 2)
     o = vim.tbl_extend("force", o, { bang = true })
   end
-  if needs_session[sub] and not M.session then return notify("no review open: :Purr [target]", vim.log.levels.WARN) end
-  local ov = require("purr.overlay")
-  if sub == "refresh" then
-    M.refresh()
-    return M.fetch_github()
-  elseif sub == "close" then
-    return M.close()
-  elseif sub == "clean" then
-    return M.clean()
-  elseif sub == "comments" then
-    return M.comments()
-  elseif sub == "reviews" then
-    return M.reviews(o.bang)
-  elseif sub == "prs" then
-    return M.prs()
-  elseif sub == "submit" then
-    return require("purr.submit").open()
-  elseif sub == "next" or sub == "prev" then
-    return ov.step_hunk(sub == "next" and 1 or -1)
-  elseif sub == "viewed" then
-    return ov.viewed()
-  elseif sub == "overlay" then
-    return ov.toggle()
-  elseif sub == "layout" then
-    return ov.set_layout(words[2])
-  elseif sub == "panel" then
-    return require("purr.panel").toggle(words[2])
-  elseif sub == "overview" then
-    return require("purr.overview").toggle()
-  elseif sub == "comment" then
-    local ranged = (o.range or 0) > 0
-    if o.bang then return ov.comment(nil, nil, true) end
-    return ranged and ov.comment(o.line1, o.line2) or ov.comment()
-  elseif sub == "ask" then
-    return require("purr.ask").ask(o, table.concat(words, " ", 2))
-  elseif sub == "chat" then
-    return require("purr.ask").toggle()
-  elseif sub == "threads" then
-    return require("purr.ask").list()
-  elseif sub == "collapse" then
-    return ov.collapse(o.bang)
-  elseif sub == "guide" then
-    return require("purr.guidegen").start(words[2])
-  elseif vim.tbl_contains(M.subcommands, sub) then
-    return notify(":Purr " .. sub .. " is not built yet", vim.log.levels.WARN)
-  end
-  return M.open(words)
+  local c = sub and M.commands[sub]
+  if not c then return M.open(words) end
+  if c.session and not M.session then return notify("no review open: :Purr [target]", vim.log.levels.WARN) end
+  return c.run(words, o)
 end
 
 --- Completion: subcommands, --base, local branches; panel views after

@@ -1,6 +1,7 @@
 -- Chats: a read-only `claude -p` session per anchor, streamed into the Purr panel's `chat` view, saved under
 -- threads/, marked on their lines.
 local store = require("purr.store")
+local util = require("purr.util")
 
 local M = {}
 
@@ -300,7 +301,7 @@ function M.usage_text(u)
   local parts = { ("tokens: %s in (%s cached) · %s out"):format(thousands(u.input), thousands(u.cached),
     thousands(u.output)) }
   if u.cost then table.insert(parts, ("$%.4f"):format(u.cost)) end
-  if u.turns then table.insert(parts, ("%d turn%s"):format(u.turns, u.turns == 1 and "" or "s")) end
+  if u.turns then table.insert(parts, util.plural(u.turns, "turn")) end
   return table.concat(parts, " · ")
 end
 
@@ -378,7 +379,7 @@ function M.tools_summary(names)
   end
   return table.concat(vim.tbl_map(function(n)
     local c = count[n]
-    if n == "Read" then return ("read %d file%s"):format(c, c == 1 and "" or "s") end
+    if n == "Read" then return "read " .. util.plural(c, "file") end
     return n:lower() .. " " .. c
   end, order), ", ")
 end
@@ -463,7 +464,7 @@ local function file_rec(path)
   end
 end
 
-local function now() return os.date("!%Y-%m-%dT%H:%M:%SZ") end
+local now = util.now
 
 local function list_open() return vim.fn.getqflist({ title = 0 }).title == M.LIST_TITLE end
 
@@ -488,7 +489,6 @@ end
 
 --- Put the threads of `buf`'s file on its lines (called from overlay.mark).
 function M.mark(buf, file, side)
-  vim.api.nvim_set_hl(0, "PurrThread", { link = "DiagnosticHint", default = true })
   vim.api.nvim_buf_clear_namespace(buf, M.ns, 0, -1)
   local last = vim.api.nvim_buf_line_count(buf)
   for _, t in ipairs(threads()) do
@@ -616,7 +616,6 @@ function M.update_input()
   if w and t then
     local cfg = purr().config
     local bar = M.input_title(t, t.strong and cfg.strong_model or cfg.model):gsub("%%", "%%%%")
-    M.set_hl()
     vim.api.nvim_set_option_value("winbar", "%#PurrChatDim#" .. bar, { scope = "local", win = w })
   end
   draw_placeholder()
@@ -672,25 +671,6 @@ M.SNIPPET_LINES = 6
 M.SPINNER = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
 local live_ns = vim.api.nvim_create_namespace("purr.chat.live") -- the running status
 
-local function set_hl()
-  local function set(name, link) vim.api.nvim_set_hl(0, name, { link = link, default = true }) end
-  set("PurrChatTitle", "Title")
-  set("PurrChatYou", "DiagnosticInfo")
-  -- a question's rows: the "you" colour mixed into the background
-  local bg = require("purr.hl").tint(require("purr.hl").first("fg", { "PurrChatYou" }), 0.12)
-  vim.api.nvim_set_hl(0, "PurrChatYouBg", bg and { bg = bg, default = true } or { link = "CursorLine", default = true })
-  set("PurrChatClaude", "DiagnosticHint") -- the colour of the thread signs
-  set("PurrChatDim", "Comment")
-  set("PurrChatCode", "Normal")
-  set("PurrChatNote", "DiagnosticWarn")
-  set("PurrChatKey", "Special")
-end
-M.set_hl = set_hl
-vim.api.nvim_create_autocmd("ColorScheme", {
-  group = vim.api.nvim_create_augroup("purr.ask.hl", {}),
-  callback = set_hl,
-})
-
 local function title(t) return t.id .. " · " .. M.where(t.anchor) end
 
 --- The windows showing `b` that follow its end: their cursor is on the last
@@ -725,7 +705,7 @@ local function snippet_lines(t)
   end
   if more > 0 then
     table.insert(out, { { (" "):rep(width) .. " │ ", "PurrChatDim" },
-      { ("… %d more line%s"):format(more, more == 1 and "" or "s"), "PurrChatDim" } })
+      { "… " .. util.plural(more, "more line"), "PurrChatDim" } })
   end
   return out
 end
@@ -769,7 +749,6 @@ local GAP = { { { " " } } } -- a blank virtual line between turns
 --- the questions' tint, tool lines and notes of thread `t` over the chat
 --- buffer's text.
 local function decorate(b, t)
-  set_hl()
   vim.api.nvim_buf_clear_namespace(b, hl_ns, 0, -1)
   title_bar(b, t)
   local lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
@@ -1203,9 +1182,7 @@ function M.render_history()
   vim.bo[b].modifiable = true
   vim.api.nvim_buf_set_lines(b, 0, -1, false, lines)
   vim.bo[b].modifiable = false
-  set_hl()
-  vim.api.nvim_buf_clear_namespace(b, hist_ns, 0, -1)
-  for _, h in ipairs(hls) do vim.api.nvim_buf_set_extmark(b, hist_ns, h[1], h[2], { end_col = h[3], hl_group = h[4] }) end
+  util.apply_hls(b, hist_ns, hls)
 end
 
 --- H in the chat: the history in the panel, or back to the chat.

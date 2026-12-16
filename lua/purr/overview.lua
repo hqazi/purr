@@ -3,6 +3,7 @@
 -- comments. A dashboard in a tab page of its own; <localleader>o goes back
 -- and forth between it and the review. The buffer is the panel's (pst.overview).
 local git = require("purr.git")
+local util = require("purr.util")
 
 local M = {}
 
@@ -111,8 +112,8 @@ function M.github(st, o, add)
   local github = require("purr.github")
   local open = github.unresolved(gh)
   add("")
-  add(("ON GITHUB (%d unresolved thread%s, %d comment%s)"):format(#open, #open == 1 and "" or "s", #gh.conversation,
-    #gh.conversation == 1 and "" or "s"), "PurrOverviewSection")
+  add(("ON GITHUB (%s, %s)"):format(util.plural(#open, "unresolved thread"),
+    util.plural(#gh.conversation, "comment")), "PurrOverviewSection")
   if #open + #gh.conversation == 0 then add("  nothing yet", "PurrOverviewDim") end
   local function first(body) return vim.split(vim.trim(body or ""), "\n", { plain = true })[1] or "" end
   for _, x in ipairs(open) do
@@ -292,22 +293,11 @@ local function markdown(buf, first, last, indent)
   end)
 end
 
-local function set_hl()
-  local function set(name, link) vim.api.nvim_set_hl(0, name, { link = link, default = true }) end
-  set("PurrOverviewTitle", "Title")
-  set("PurrOverviewSection", "Statement")
-  set("PurrOverviewUrl", "Underlined")
-  set("PurrOverviewDim", "Comment")
-  set("PurrOverviewDiagram", "Special")
-end
-
 --- Overview buffers drawn so far: { [buf] = st }, to redraw on resize.
 local shown = setmetatable({}, { __mode = "v" })
 
 --- Draw the overview into its buffer.
 function M.render(st)
-  require("purr.comments").set_hl()
-  set_hl()
   local ov = st.overview
   -- the overview's window, in whichever tab page
   local w = vim.fn.win_findbuf(ov.buf)[1] or -1
@@ -319,10 +309,7 @@ function M.render(st)
   vim.bo[ov.buf].modifiable = true
   vim.api.nvim_buf_set_lines(ov.buf, 0, -1, false, o.lines)
   vim.bo[ov.buf].modifiable = false
-  vim.api.nvim_buf_clear_namespace(ov.buf, ns, 0, -1)
-  for _, h in ipairs(o.hls) do
-    vim.api.nvim_buf_set_extmark(ov.buf, ns, h[1], h[2], { end_col = h[3], hl_group = h[4] })
-  end
+  util.apply_hls(ov.buf, ns, o.hls)
   if o.right then right(ov.buf, rw, 0, o.right) end
   for l, text in pairs(o.rights or {}) do right(ov.buf, rw, l, text) end
   if o.md then markdown(ov.buf, o.md[1], o.md[2], o.indent) end
@@ -473,11 +460,6 @@ end
 vim.api.nvim_create_autocmd("WinResized", {
   group = vim.api.nvim_create_augroup("purr.overview.resize", {}),
   callback = function() M.resized(vim.v.event.windows or {}) end,
-})
-
-vim.api.nvim_create_autocmd("ColorScheme", {
-  group = vim.api.nvim_create_augroup("purr.overview.hl", {}),
-  callback = set_hl,
 })
 
 return M
