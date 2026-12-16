@@ -66,9 +66,9 @@ ln -sf /path/to/purr/bin/purr ~/.local/bin/purr
 4. `:Purr submit` posts the review to a PR, or an agent reads it with `purr comments`.
 5. `:Purr close` ends the session; `g?` lists every key on the way.
 
-![Reviewing PR #7: :Purr 7 opens the overview, then the code with the diff over it; stepping through changes, a comment, a question to Claude, marking the section viewed, and the overview again](docs/demo.gif)
+![Reviewing PR #7: :Purr 7 opens the overview, then the code with the diff over it; stepping through changes, a comment, a question to Claude, marking the file viewed, which opens the next one, and the overview again](docs/demo.gif)
 
-<sub>A PR review on the generated demo repo: `:Purr 7` opens the overview, `]]` steps through the changes, `<localleader>c` comments, `<localleader>a` asks Claude, `<localleader>v` marks the section viewed.</sub>
+<sub>A PR review on the generated demo repo: `:Purr 7` opens the overview, `]]` steps through the changes, `<localleader>c` comments, `<localleader>a` asks Claude, `<localleader>v` marks the file viewed and opens the next.</sub>
 
 To try it without touching a real project, build the demo repo:
 `make demo DIR=/tmp/purr-demo`, then `cd /tmp/purr-demo` and run `:Purr`.
@@ -101,6 +101,8 @@ progress, open comments, guide and worktree. **Pull requests**
 `R` / `P` switch tabs, `<CR>` opens the row, `dd` removes a review, `D`
 removes every review of a merged or closed PR, `r` refreshes and `q` closes.
 
+![The dashboard over the editor: the Reviews tab with the branch checked out here, then two reviews, a PR and a branch, each with its progress, open comments and guide](docs/dashboard.png)
+
 ## Reviewing in the real files
 
 ![purr reviewing a branch in LazyVim: the explorer on the left, the real file with a guide section box, an AI finding and a comment, and the Purr panel on the right](docs/screenshot.png)
@@ -116,7 +118,7 @@ review with the whole picture: the guide's summary, decisions, findings and
 sections, the PR description or commits, your open comments and the PR's
 open threads on GitHub. `<CR>` on an item closes it and goes there.
 
-![The overview: the target, the AI summary and diagram, decisions, findings, a flow, the sections in reading order and your open comments](docs/overview.png)
+![The overview, a float over the review: the target, the AI summary and diagram, decisions, findings, a flow and the sections in reading order](docs/overview.png)
 
 Keys on changed files, buffer-local while a session is open. Most are
 `<localleader>` and a letter (`\` by default); `setup({ prefix = "<leader>r" })`
