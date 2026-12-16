@@ -198,7 +198,7 @@ local function start(s, err, words)
   ov.start(s)
   require("purr.panel").open(s, "files")
   if s.sections then ov.open_step(1) else ov.open_file(1) end
-  if s.target.kind == "pr" then require("purr.overview").show() end
+  if s.target.kind == "pr" then require("purr.overview").open() end
   M.fetch_github()
   M.offer_guide(s)
   return s
@@ -206,7 +206,7 @@ end
 
 --- :Purr [target]: resolve (in `cwd`, default the current directory) and start
 --- the session: overlay on, the panel on the right, the first file in review
---- order in the current window; for a PR, the overview in its tab on top. `:Purr` with a session open goes back to the
+--- order in the current window; for a PR, the overview in a float on top. `:Purr` with a session open goes back to the
 --- current file. A PR's `gh pr view` and fetch run in the background: then it
 --- returns at once and the session starts when they are done.
 function M.open(words, cwd)
@@ -459,7 +459,7 @@ M.commands = {
   end },
   ask = { session = true, desc = "ask Claude about the line or range",
     run = function(words, o) return require("purr.ask").ask(o, table.concat(words, " ", 2)) end },
-  overview = { session = true, desc = "the overview, or back to the review",
+  overview = { session = true, desc = "the overview (a float), or close it",
     run = function() return require("purr.overview").toggle() end },
   panel = { session = true, desc = "show a panel view, or show / hide the panel",
     run = function(words) return require("purr.panel").toggle(words[2]) end },

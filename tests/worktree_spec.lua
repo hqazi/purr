@@ -109,13 +109,14 @@ describe("a PR that isn't checked out", function()
   vim.env.PATH = bin .. ":" .. path
   vim.fn.system({ "git", "-C", dir, "remote", "add", "origin", dir })
 
-  it("opens the overview over the worktree tab; :Purr close closes both", function()
+  it("opens the overview in a float over the worktree tab; :Purr close closes both", function()
     purr.close()
     vim.cmd("Purr 12")
     vim.wait(5000, function() return purr.session ~= nil end)
     local pwt = dir .. "/.purr/pr-12/wt"
     assert.equal(pwt, purr.session.top)
-    assert.equal(3, #vim.api.nvim_list_tabpages())
+    assert.equal(2, #vim.api.nvim_list_tabpages())
+    assert.truthy(require("purr.overview").is_open())
     assert.equal(pwt, vim.fn.getcwd(-1, 0))
     vim.cmd("Purr close")
     assert.equal(1, #vim.api.nvim_list_tabpages())

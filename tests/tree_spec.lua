@@ -179,9 +179,10 @@ describe("PR target with a stub gh", function()
   git("remote", "add", "origin", dir)
   local pst = open("12")
 
-  it("opens on the overview, in its own tab, with the description", function()
-    assert.truthy(require("purr.overview").shown())
-    assert.equal({ pst.overview.buf, 2 }, { vim.api.nvim_get_current_buf(), #vim.api.nvim_list_tabpages() })
+  it("opens on the overview, in a float over the review, with the description", function()
+    assert.truthy(require("purr.overview").is_open())
+    assert.equal({ pst.overview.buf, "editor", 1 },
+      { vim.api.nvim_get_current_buf(), vim.api.nvim_win_get_config(0).relative, #vim.api.nvim_list_tabpages() })
     assert.equal("files", panel.state.view)
     assert.equal({ "PR #12 · Authorise reads by membership", "https://github.com/demo/notebooks/pull/12", "",
       "DESCRIPTION", "  Adds **members**.", "", "  - reads check `notebook_members`", "  - drops the legacy ACL", "",

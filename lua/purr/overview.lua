@@ -1,7 +1,7 @@
 -- The overview: a header for the target, the guide's sections, the PR
 -- description with markdown highlighting or the commit subjects, then the
--- comments. A dashboard in a tab page of its own; <localleader>o goes back
--- and forth between it and the review. The buffer is the panel's (pst.overview).
+-- comments. A centred float over the review; <localleader>o opens and
+-- closes it. The buffer is the panel's (pst.overview).
 local git = require("purr.git")
 local util = require("purr.util")
 
@@ -9,7 +9,7 @@ local M = {}
 
 local ns = vim.api.nvim_create_namespace("purr.overview")
 
---- The overview is laid out in at most this many columns, however wide the tab.
+--- The overview is laid out in at most this many columns, however wide the editor.
 M.max_width = 100
 
 local function short(oid) return oid and oid:sub(1, 7) or "?" end
@@ -335,17 +335,16 @@ function M.foldtext()
     { ("  ▸ %d lines, <CR> to open"):format(vim.v.foldend - vim.v.foldstart), "PurrOverviewDim" } }
 end
 
--- The tab page -------------------------------------------------------------------
+-- The float ---------------------------------------------------------------------
 
---- { tab, review_tab }: the overview's tab page and the review's.
-M.tabs = {}
+--- { win, prev, aug }: the overview's float and the window it was opened from.
+M.float = {}
 
 local function pst() local p = require("purr.panel").state; return p and p.pst end
-local function tab_ok(t) return t and vim.api.nvim_tabpage_is_valid(t) end
 
---- Is the overview's tab the current one?
-function M.shown()
-  return tab_ok(M.tabs.tab) and vim.api.nvim_get_current_tabpage() == M.tabs.tab
+--- Is the overview's float open?
+function M.is_open()
+  return M.float.win ~= nil and vim.api.nvim_win_is_valid(M.float.win)
 end
 
 local win_opts = {
@@ -354,55 +353,67 @@ local win_opts = {
   breakindent = true, breakindentopt = "shift:2", conceallevel = 0,
 }
 
---- Show the overview in its tab page (opened the first time), cursor on top.
-function M.show()
+--- Centred, about 80% of the editor (like the dashboard), at most M.max_width text columns wide.
+local function geometry()
+  local cols, lines = vim.o.columns, vim.o.lines
+  local width = math.max(math.min(M.max_width + #win_opts.statuscolumn, math.floor(cols * 0.8), cols - 2), 1)
+  local height = math.max(math.min(math.floor(lines * 0.8), lines - 4), 1)
+  return { relative = "editor", width = width, height = height,
+    row = math.max(math.floor((lines - height) / 2) - 1, 0), col = math.max(math.floor((cols - width) / 2), 0) }
+end
+
+--- Open the overview in a float over the review, cursor on top.
+function M.open()
   local st = pst()
   if not st then return end
-  if not M.shown() then
-    M.tabs.review_tab = vim.api.nvim_get_current_tabpage()
-    if tab_ok(M.tabs.tab) then
-      vim.api.nvim_set_current_tabpage(M.tabs.tab)
-    else
-      vim.cmd("tab sbuffer " .. st.overview.buf)
-      M.tabs.tab = vim.api.nvim_get_current_tabpage()
-    end
-  end
-  local w = vim.api.nvim_get_current_win()
-  if vim.api.nvim_win_get_buf(w) ~= st.overview.buf then vim.api.nvim_win_set_buf(w, st.overview.buf) end
-  for k, v in pairs(win_opts) do vim.api.nvim_set_option_value(k, v, { scope = "local", win = w }) end
-  M.render(st)
-  pcall(vim.api.nvim_win_set_cursor, w, { 1, 0 })
-end
-
---- Back to the review's tab page, if the overview's is the current one.
-function M.leave()
-  if not M.shown() then return end
-  if tab_ok(M.tabs.review_tab) and M.tabs.review_tab ~= M.tabs.tab then
-    vim.api.nvim_set_current_tabpage(M.tabs.review_tab)
+  if M.is_open() then
+    vim.api.nvim_set_current_win(M.float.win)
   else
-    vim.cmd("tabprevious")
+    M.close()
+    local prev = vim.api.nvim_get_current_win()
+    local cfg = geometry()
+    cfg.style, cfg.border, cfg.title, cfg.title_pos = "minimal", "rounded", " overview ", "center"
+    local w = vim.api.nvim_open_win(st.overview.buf, true, cfg)
+    for k, v in pairs(win_opts) do vim.api.nvim_set_option_value(k, v, { scope = "local", win = w }) end
+    local f = { win = w, prev = prev, aug = vim.api.nvim_create_augroup("purr.overview.float", { clear = true }) }
+    M.float = f
+    vim.api.nvim_create_autocmd("VimResized", { group = f.aug, callback = function()
+      if M.float ~= f or not M.is_open() then return end
+      vim.api.nvim_win_set_config(f.win, geometry())
+      M.render(st)
+    end })
+    -- the float goes when the cursor leaves it (a jump, a click elsewhere)
+    vim.api.nvim_create_autocmd("WinLeave", { group = f.aug, callback = function()
+      if M.float == f and vim.api.nvim_get_current_win() == f.win then
+        vim.schedule(function() if M.float == f then M.close() end end)
+      end
+    end })
   end
+  M.render(st)
+  pcall(vim.api.nvim_win_set_cursor, M.float.win, { 1, 0 })
 end
 
---- <localleader>o, :Purr overview: the overview, or back to the review.
-function M.toggle()
-  if M.shown() then return M.leave() end
-  M.show()
-end
-
---- Close the overview's tab page (the session ended).
+--- Close the overview's float, back to the window it was opened from.
 function M.close()
-  local t = M.tabs.tab
-  if M.shown() then M.leave() end
-  M.tabs = {}
-  if tab_ok(t) and #vim.api.nvim_list_tabpages() > 1 then
-    pcall(vim.cmd, "tabclose " .. vim.api.nvim_tabpage_get_number(t))
+  local f = M.float
+  M.float = {}
+  if f.aug then pcall(vim.api.nvim_del_augroup_by_id, f.aug) end
+  if f.win and vim.api.nvim_win_is_valid(f.win) then
+    local back = vim.api.nvim_get_current_win() == f.win and f.prev and vim.api.nvim_win_is_valid(f.prev)
+    pcall(vim.api.nvim_win_close, f.win, true)
+    if back then pcall(vim.api.nvim_set_current_win, f.prev) end
   end
+end
+
+--- <localleader>o, :Purr overview: open the overview, or close it.
+function M.toggle()
+  if M.is_open() then return M.close() end
+  M.open()
 end
 
 --- <CR> in the overview: a comment line opens its file at the line, a
---- section its first hunk, a file or finding/flow line the file, each in
---- the review's tab page; on the DESCRIPTION fold, toggle it.
+--- section its first hunk, a file or finding/flow line the file, the float
+--- closed first; on the DESCRIPTION fold, toggle it.
 function M.enter()
   local st = pst()
   if not st then return end
@@ -415,7 +426,7 @@ function M.enter()
     if c.desc and l >= c.desc[1] and l <= c.desc[2] then vim.cmd("silent! normal! za") end
     return
   end
-  M.leave()
+  M.close()
   if j and j.section then return ov.open_section(j.section) end
   if j and j.index then return ov.open_file(j.index) end
   if j and j.file then
@@ -435,14 +446,14 @@ function M.enter()
   end
 end
 
---- The overview buffer's keys: <CR> opens the item, q and the overview key go back to the review.
+--- The overview buffer's keys: <CR> opens the item, q and the overview key close the float.
 function M.map_keys(buf)
   local function map(lhs, fn, desc)
     if lhs and lhs ~= "" then vim.keymap.set("n", lhs, fn, { buffer = buf, nowait = true, desc = "purr: " .. desc }) end
   end
   map("<CR>", M.enter, "open the item")
-  map("q", M.leave, "back to the review")
-  map(require("purr").resolve_keys(require("purr").config).overview, M.leave, "back to the review")
+  map("q", M.close, "close the overview")
+  map(require("purr").resolve_keys(require("purr").config).overview, M.close, "close the overview")
 end
 
 --- Windows `wins` were resized: rewrap the overviews whose text width changed.

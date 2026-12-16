@@ -39,7 +39,7 @@ M.key_desc = {
   { "collapse_all", "collapse / expand every box" },
   { "ask", "ask Claude about the line or selection" },
   { "ask_strong", "ask the stronger model" },
-  { "overview", "the overview / back to the review" },
+  { "overview", "the overview (a float), or close it" },
   { "panel", "show / hide the panel" },
   { "help", "this list" },
 }

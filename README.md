@@ -111,7 +111,7 @@ ln -s ~/.local/share/nvim/lazy/purr/bin/purr ~/.local/bin/purr
 
 `:Purr` opens the first changed file in review order with the overlay on,
 and the **Purr panel** on the right. A PR opens on the **overview** first, a
-dashboard in its own tab page; `<localleader>o` goes back and forth. Then:
+dashboard in a float over the review; `<localleader>o` opens and closes it. Then:
 
 1. `]]` / `[[` step through the changes, file after file in review order
    (with a guide's sections, section hunk after section hunk).
@@ -200,13 +200,13 @@ comments and AI findings, in line order) or `chat`, named on its winbar
 views, `q` hides the panel and `<CR>` opens the item under the cursor in the
 code window: a file, or the line of a comment or finding.
 
-The **overview** is a dashboard of the whole review in a tab page of its
-own: the target, the guide's summary, decisions, findings, flows and
+The **overview** is a dashboard of the whole review in a large float over
+the review: the target, the guide's summary, decisions, findings, flows and
 sections, the PR description or commits, your open comments and, for a PR,
 the unresolved threads and the conversation on GitHub.
-`<localleader>o` (or `:Purr overview`) switches between it and the review;
-in the overview `<CR>` opens the item under the cursor in the review and `q`
-goes back.
+`<localleader>o` (or `:Purr overview`) opens and closes it; in the overview
+`<CR>` closes it and opens the item under the cursor in the review, and `q`
+closes it.
 
 **GitHub threads.** A PR fetches its review threads and conversation with
 one `gh api graphql` call when it opens and on `:Purr refresh`, in the
@@ -237,7 +237,7 @@ all. Many also have a `:Purr` subcommand that works from any window:
 | `<CR>` | on a comment or finding box: open its float | |
 | `<localleader>h` / `<localleader>H` | collapse / expand the box nearest the cursor (comment, finding, guide section) / all boxes | `:Purr collapse[!]` |
 | `<localleader>a` / `<localleader>A` | ask Claude (`A`: the stronger model) | `:[range]Purr ask[!]` |
-| `<localleader>o` | the overview, in its own tab, or back to the review | `:Purr overview` |
+| `<localleader>o` | the overview, in a float, or close it | `:Purr overview` |
 | `<localleader><Tab>` | show / hide the panel | `:Purr panel [files\|comments\|chat]` |
 | `g?` | a float with every purr key (also in the panel); `q` or `<Esc>` closes it | |
 
@@ -340,8 +340,8 @@ purr open [target]                open Neovim with that review (`--print` shows 
   without moving your cursor. An answer that still fails is kept in
   `guide.rejected.json`. `:Purr guide` while one runs shows the progress
   window; with the window already showing, it offers to stop the guide; `:Purr close`
-  stops it. For progress in your own statusline (the overview tab has no
-  panel), `require("purr.guidegen").status()` returns the same text, or nil
+  stops it. For progress in your own statusline,
+  `require("purr.guidegen").status()` returns the same text, or nil
   when no guide is being written. A PR opened without a guide offers one
   item per model, `guide_model` first.
 - **Comments** are written by purr. An agent reads `comments.md` (or

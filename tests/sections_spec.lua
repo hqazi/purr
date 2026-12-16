@@ -232,13 +232,14 @@ describe("the Purr panel with guide sections", function()
     assert.matches("^▸ 2%. Policy", current(buf)[1])
   end)
   it("overview <CR> on a section line opens its first hunk", function()
-    require("purr.overview").show()
+    require("purr.overview").open()
     local pst = panel.state.pst
     local l
     for i, j in pairs(pst.overview.content.jumps) do if j.section == 1 then l = i end end
     assert.truthy(l)
     vim.api.nvim_win_set_cursor(0, { l, 0 })
     vim.api.nvim_feedkeys(vim.keycode("<CR>"), "x", false)
+    assert.falsy(require("purr.overview").is_open(), "the float closed")
     assert.equal(1, ov.current_step().section)
     assert.equal(dir .. "/app/handlers/notebooks.py", name())
     vim.cmd("Purr close")

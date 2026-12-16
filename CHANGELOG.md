@@ -70,6 +70,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The overview is a large centred float over the review (about 80% of the
+  editor, like the dashboard) instead of a tab page of its own.
+  `<localleader>o` / `:Purr overview` opens and closes it; `<CR>` closes it
+  and jumps, `q` closes it, and it closes when the cursor leaves it. A PR
+  still opens on it.
 - The panel's views (`files comments chat`) are on its winbar, not its
   statusline; in the chat view the thread's title follows them, cut to fit.
   The statusline only shows a guide being written. The files view shows a

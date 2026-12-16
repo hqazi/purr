@@ -1,6 +1,6 @@
 -- The Purr panel: one vertical split right of the real-file layout showing one view at a time — `files` (the review list,
 -- tree.lua), `comments` (the current file's comments and findings) or `chat` (ask.lua). <Tab> cycles, q hides.
--- It also owns the overview's buffer, which overview.lua shows in a tab of its own.
+-- It also owns the overview's buffer, which overview.lua shows in a float.
 local M = {}
 
 M.views = { "files", "comments", "chat" }
@@ -147,7 +147,7 @@ local function select()
   local l = vim.api.nvim_win_get_cursor(0)[1]
   local r = t and t.rows[l]
   if not r then return end
-  if r.kind == "overview" then return require("purr.overview").show() end
+  if r.kind == "overview" then return require("purr.overview").open() end
   if r.kind == "dir" then
     pst.tree.collapsed[r.dir] = not pst.tree.collapsed[r.dir] or nil
     M.render()
@@ -327,7 +327,6 @@ function M.show(view)
   if not p then return end
   view = view or p.view
   p.view = view
-  require("purr.overview").leave()
   local buf = p.pst[view == "files" and "tree" or view].buf
   local w = M.win()
   if not w then
@@ -365,15 +364,17 @@ function M.cycle()
 end
 
 --- :Purr panel [view]: with a view, show it (hide if it is already shown);
---- without, show / hide the panel. From the overview, back to the review with it shown.
+--- without, show / hide the panel. With the overview open, close it and show the panel.
 function M.toggle(view)
   local p = M.state
   if not p then return end
   if view and not vim.tbl_contains(M.views, view) then
     return purr().notify("panel views: " .. table.concat(M.views, ", "), vim.log.levels.WARN)
   end
-  -- from the overview's tab the panel isn't in sight: show it
-  if M.win() and (not view or view == p.view) and not require("purr.overview").shown() then return M.hide() end
+  -- the overview's float hides the panel: close it and show the panel
+  local overview = require("purr.overview")
+  if overview.is_open() then overview.close()
+  elseif M.win() and (not view or view == p.view) then return M.hide() end
   M.show(view)
 end
 

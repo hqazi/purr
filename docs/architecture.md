@@ -76,7 +76,7 @@ lua/purr/overlay/        the review view (`require("purr.overlay")` re-exports t
   keys.lua               the file keys, the g? help, mapping and unmapping
 lua/purr/panel.lua       the Purr panel: files / comments / chat views
 lua/purr/tree.lua        file / section tree for the panel (build is pure)
-lua/purr/overview.lua    the overview, a dashboard in its own tab page
+lua/purr/overview.lua    the overview, a centred float over the review
 lua/purr/dashboard.lua   :Purr home / reviews / prs: the reviews and PRs float (build is pure)
 lua/purr/comments.lua    comment model (pure), boxes, floats, comments.md
 lua/purr/ask.lua         chats: what callers require; reads each name from chat/*
@@ -122,7 +122,7 @@ where you can.
    threads. The result is `require("purr").session`.
 3. `overlay.start` attaches to every buffer of a changed file
    (`BufWinEnter`/`BufReadPost`) and opens the first file or guide step.
-   `panel` opens on the right; for a PR, the overview's tab on top.
+   `panel` opens on the right; for a PR, the overview's float on top.
 4. Any change (a comment, a viewed mark, a dismissed finding) goes through
    `review.json`: re-read it, change it, write it, then
    `init.review_changed(review)` redraws the overlay and the panel. Re-reading first keeps
@@ -215,12 +215,14 @@ every row below is shifted by `layout.offset`; `▸` marks the current file or
 section and `panel.follow` redraws the tree when it changes. `comments` is `comments.file_list` (pure) for the current file;
 `panel.follow` redraws it when the current file changes.
 
-The overview is a dashboard, so it gets a tab page of its own rather than
-the narrow panel. The panel still owns its buffer and redraws it with the
-other views; `overview.lua` keeps `{ tab, review_tab }` and switches
-between them. Anything that opens code (`overlay.code_win`, `panel.show`)
-calls `overview.leave()` first, so it always lands in the review's tab.
-Prose wraps to the window, at most `overview.max_width` columns.
+The overview is a dashboard, so it gets a large float rather than the
+narrow panel: centred, about 80% of the editor like the dashboard, at most
+`overview.max_width` text columns wide. The panel still owns its buffer and
+redraws it with the other views; `overview.lua` keeps `{ win, prev }` (the
+float and the window it was opened from). The float closes on `q`, the
+overview key, before `<CR>` jumps, and whenever the cursor leaves it
+(`WinLeave`, scheduled), so code never opens under it. Prose wraps to the
+window, at most `overview.max_width` columns.
 
 ## The dashboard
 

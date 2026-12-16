@@ -286,6 +286,8 @@ describe("the demo guide in real files", function()
       if x:find("^  optional  F4") then vim.api.nvim_win_set_cursor(w, { l, 0 }) end
     end
     vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<CR>", true, false, true), "mx", false)
+    assert.falsy(require("purr.overview").is_open(), "the float closed")
+    assert.falsy(vim.api.nvim_win_is_valid(w))
     assert.equal({ "app/handlers/notebooks.py", 12 }, { s.files[ov.current()].path, vim.api.nvim_win_get_cursor(0)[1] })
   end)
 end)
