@@ -67,7 +67,7 @@ branch, and delete this file when the last one does (move anything left to
 | [x] | [P5 Panel polish](#p5-panel-polish) | S | 2 | P3 | `tree.lua`, `panel.lua`, `ask.lua` (`title_bar`) |
 | [x] | [P6 Split `overlay.lua`](#p6-split-overlaylua) | M | 3 | P3, P5 | `overlay.lua` → `lua/purr/overlay/` |
 | [x] | [P7 Split `ask.lua`](#p7-split-asklua) | M | 3 | P3, P5 | `ask.lua` → `lua/purr/chat/` |
-| [ ] | [P8 The overview in a float](#p8-the-overview-in-a-float) | M | 4 | P4, P6 | `overview.lua`, `panel.lua`, overlay `code_win` |
+| [x] | [P8 The overview in a float](#p8-the-overview-in-a-float) | M | 4 | P4, P6 | `overview.lua`, `panel.lua`, overlay `code_win` |
 | [ ] | [P9 README, install, screenshots](#p9-readme-install-screenshots) | S | 4 | all | `README.md`, `doc/purr.txt`, `docs/` |
 
 **Waves.** Tasks in one wave run side by side; a wave starts when the one
