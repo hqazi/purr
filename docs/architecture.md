@@ -314,7 +314,7 @@ cursor moved, so every block of virtual lines sits above a header), header
 labels overlaid on the `##` lines with a blank virtual line above each
 turn, the
 questions' rows tinted (`PurrChatYouBg`, `PurrChatYou` mixed into `Normal`
-with `overlay.tint`), the usage at the end of each answer's header, and,
+with `hl.tint`), the usage at the end of each answer's header, and,
 in its own namespace, the status line (spinner, last tool) of a running
 answer. The chat window sets `conceallevel=2` and the buffer
 starts treesitter markdown, so `code` and emphasis lose their markup and

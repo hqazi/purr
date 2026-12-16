@@ -65,8 +65,8 @@ branch, and delete this file when the last one does (move anything left to
 | [x] | [P3 Shared helpers and one dispatch table](#p3-shared-helpers-and-one-dispatch-table) | M | 1 | | new `util.lua`, `hl.lua`, the UI modules' `set_hl`, `init.lua` (`command`, `complete`), `plugin/purr.lua` |
 | [x] | [P4 The dashboard](#p4-the-dashboard) | L | 2 | P1, P2, P3 | new `dashboard.lua`, `init.lua` (subcommands) |
 | [x] | [P5 Panel polish](#p5-panel-polish) | S | 2 | P3 | `tree.lua`, `panel.lua`, `ask.lua` (`title_bar`) |
-| [ ] | [P6 Split `overlay.lua`](#p6-split-overlaylua) | M | 3 | P3, P5 | `overlay.lua` → `lua/purr/overlay/` |
-| [ ] | [P7 Split `ask.lua`](#p7-split-asklua) | M | 3 | P3, P5 | `ask.lua` → `lua/purr/chat/` |
+| [x] | [P6 Split `overlay.lua`](#p6-split-overlaylua) | M | 3 | P3, P5 | `overlay.lua` → `lua/purr/overlay/` |
+| [x] | [P7 Split `ask.lua`](#p7-split-asklua) | M | 3 | P3, P5 | `ask.lua` → `lua/purr/chat/` |
 | [ ] | [P8 The overview in a float](#p8-the-overview-in-a-float) | M | 4 | P4, P6 | `overview.lua`, `panel.lua`, overlay `code_win` |
 | [ ] | [P9 README, install, screenshots](#p9-readme-install-screenshots) | S | 4 | all | `README.md`, `doc/purr.txt`, `docs/` |
 
