@@ -1,5 +1,5 @@
 -- Comments: the pure part (ids, locations, comments.md, open/resolve) used by the plugin and `purr`, then the UI: the
--- write float with its type picker, the GitHub-style boxes overlay.lua draws
+-- write float with its type picker, the GitHub-style boxes overlay/init.lua draws
 -- under the anchored line, the list float and the quickfix list.
 local store = require("purr.store")
 

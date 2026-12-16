@@ -68,7 +68,12 @@ lua/purr/context.lua     `purr context`: the review in a few lines for an agent 
 lua/purr/model.lua       viewed marks: file and section hashes, roll-up (pure)
 lua/purr/hl.lua          every Purr* highlight group (hl.setup, one ColorScheme autocmd), colour helpers: blend, tint
 lua/purr/util.lua        small UI helpers: apply_hls, plural, now
-lua/purr/overlay.lua     the review view: overlay, side by side, file keys, ]] / [[ / viewed
+lua/purr/overlay/        the review view (`require("purr.overlay")` re-exports the parts):
+  init.lua               state, start / stop, mark (boxes), code_win, open_file, comments
+  marks.lua              tints, removed blocks, changes, line mapping (pure)
+  split.lua              side by side: the base window, diff mode, padding
+  nav.lua                ]] / [[, guide steps and the section box, viewed
+  keys.lua               the file keys, the g? help, mapping and unmapping
 lua/purr/panel.lua       the Purr panel: files / comments / chat views
 lua/purr/tree.lua        file / section tree for the panel (build is pure)
 lua/purr/overview.lua    the overview, a dashboard in its own tab page
@@ -125,7 +130,7 @@ where you can.
 5. For a PR, `load` takes the last copy of its GitHub threads
    (`github.json`) and `init.fetch_github` fetches new ones in the
    background (on open and `:Purr refresh`), redrawing when they land. The
-   overlay boxes threads like comments (`overlay.place_comments`, kind `"g"`);
+   overlay boxes threads like comments (`place_comments` in `overlay/init.lua`, kind `"github"`);
    outdated ones are only listed.
 6. `init.watch` watches `.purr/<key>/` (`vim.uv` fs events) while the
    session is open. When `guide.json` or `review.json` changes and the new
@@ -139,7 +144,7 @@ Marking a section viewed rolls up: a file is viewed when every section
 covering it is (`model.mark_section`).
 
 **Review order.** `guide.order` produces the file order and
-`guide.steps(sections)` the section-hunk order; `overlay.step` walks
+`guide.steps(sections)` the section-hunk order; `overlay.step_hunk` (`overlay/nav.lua`) walks
 whichever applies.
 
 ## Worktrees
@@ -163,7 +168,7 @@ fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
 
 ## Real files
 
-- `overlay.marks(f, side, n)` (pure) computes the tinted lines and the
+- `overlay.marks(f, side, n)` (pure, `overlay/marks.lua`) computes the tinted lines and the
   removed blocks. A removed run shows as virtual lines above its
   replacement, or below the preceding line for a pure deletion. Tints are
   `line_hl_group` at priority 10, under everything else.
@@ -239,7 +244,7 @@ there; the dashboard then opens again.
 
 `layout = "side_by_side"` (or `:Purr layout`) keeps the real file as the
 code window and adds a window on its left with the base version (a
-`git show` buffer). `overlay.sync_split(win)` runs on every `BufWinEnter`
+`git show` buffer). `overlay.sync_split(win)` (`overlay/split.lua`) runs on every `BufWinEnter`
 in an eligible window: a modified or renamed file's head opens or updates
 the base window, anything else (an added or removed file, a file outside
 the review, the overlay off) closes it. `state.syncing` guards against the

@@ -1,7 +1,7 @@
 -- A PR's discussion on GitHub, read-only: the review threads on its code and the conversation, fetched with one
 -- `gh api graphql` call and kept in `.purr/pr-<n>/github.json`, so a review opens with the last copy at once and
 -- `purr comments --github` works offline. The views draw the threads next to your own comments (comments.lua,
--- overlay.lua, panel.lua, overview.lua). Pure: parse, unresolved, markdown.
+-- overlay/init.lua, panel.lua, overview.lua). Pure: parse, unresolved, markdown.
 local store = require("purr.store")
 
 local M = {}
