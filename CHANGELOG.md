@@ -122,6 +122,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Removing a review no longer loses work without a word. `:Purr reviews!`
+  and `:Purr clean` say in the confirm when unsaved buffers or uncommitted
+  edits in its worktree would be lost; `purr clean` refuses then (exit 1)
+  unless given `--force`.
 - Comment, finding and section boxes fill the full window width, so their
   background no longer stops midway inside a tinted diff; a chat's
   "T1 chat: …" note keeps the line's tint behind it.

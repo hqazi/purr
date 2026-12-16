@@ -22,6 +22,14 @@ describe("store keys", function()
     assert.equal("uncommitted changes · 0 open comments", store.label({ key = "changes", open = 0, target = { kind = "changes" } }))
   end)
 
+  it("warns about what removing a review would lose", function()
+    assert.equal(nil, store.risk_text({ unsaved = {}, edited = false }))
+    assert.equal("1 unsaved buffer will be lost", store.risk_text({ unsaved = { "a.py" }, edited = false }))
+    assert.equal("uncommitted edits in the worktree will be lost", store.risk_text({ unsaved = {}, edited = true }))
+    assert.equal("2 unsaved buffers and uncommitted edits in the worktree will be lost",
+      store.risk_text({ unsaved = { "a.py", "b.py" }, edited = true }))
+  end)
+
   it("makes keys per kind", function()
     assert.equal("changes", store.key({ kind = "changes" }))
     assert.equal("branch-me-fix-1", store.key({ kind = "branch", branch = "me/fix#1" }))

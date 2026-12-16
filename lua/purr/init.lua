@@ -372,13 +372,17 @@ function M.clean()
   if not home then return notify(key, vim.log.levels.ERROR) end
   local d = store.dir(home, key)
   if vim.fn.isdirectory(d) == 0 then return notify("nothing at " .. d) end
-  if vim.fn.confirm("Delete " .. d .. "?", "&Yes\n&No", 2) ~= 1 then return end
+  local warn = store.risk_text(store.risks(home, key))
+  local msg = "Delete " .. d .. "?" .. (warn and "\n" .. warn or "")
+  if vim.fn.confirm(msg, "&Yes\n&No", 2) ~= 1 then return end
   M.remove(home, key)
   notify("removed " .. d)
 end
 
 --- Remove review `key` of `home`: its worktree (with the buffers of its files)
---- and its `.purr/<key>/`. Closes it first when it is the open one.
+--- and its `.purr/<key>/`. Closes it first when it is the open one. Unsaved
+--- buffers and uncommitted edits go too: callers confirm first, with
+--- `store.risk_text(store.risks(home, key))` in the message.
 function M.remove(home, key)
   local s = M.session
   if s and s.home == home and s.target.key == key then M.close() end
@@ -406,8 +410,9 @@ function M.reviews(remove)
     function(e)
       if not e then return end
       if not remove then return M.open(target.words(e.target), home) end
-      if vim.fn.confirm(("Remove the review %s (comments, chats%s)?"):format(e.key,
-        e.worktree and ", worktree" or ""), "&Yes\n&No", 2) ~= 1 then return end
+      local warn = store.risk_text(store.risks(home, e.key))
+      local msg = ("Remove the review %s (comments, chats%s)?"):format(e.key, e.worktree and ", worktree" or "")
+      if vim.fn.confirm(msg .. (warn and "\n" .. warn or ""), "&Yes\n&No", 2) ~= 1 then return end
       M.remove(home, e.key)
       M.notify("removed " .. e.key)
     end)

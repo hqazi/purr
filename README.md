@@ -126,7 +126,8 @@ dashboard in its own tab page; `<localleader>o` goes back and forth. Then:
 
 Review state lives in `.purr/<key>/` at the top of the checkout. purr adds
 `.purr/` to the repo's `info/exclude` file, so it never shows in
-`git status`. `:Purr clean` deletes it.
+`git status`. `:Purr clean` deletes it, after a confirm that says when
+unsaved buffers or uncommitted edits in a review worktree would be lost.
 
 ### PRs and branches that aren't checked out
 
@@ -271,7 +272,7 @@ purr comments [target] [--json]   the open comments (--github: a PR's unresolved
 purr reply <id> <note>            answer a comment, leaving it open
 purr resolve <id> [note]          mark one addressed, with a note
 purr dir [target]                 print .purr/<key>
-purr clean [target]               remove .purr/<key> (and its worktree)
+purr clean [target] [--force]     remove .purr/<key> (and its worktree); --force when it has uncommitted edits
 purr open [target]                open Neovim with that review (`--print` shows the command)
 ```
 

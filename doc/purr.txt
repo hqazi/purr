@@ -235,6 +235,8 @@ resolve on GitHub. `github = false` in setup() turns this off.
                 one you pick instead: its worktree, comments and chats,
                 after a confirm.
 :Purr clean      Delete `.purr/<key>/` (and its worktree) after a confirm.
+                The confirms here and in :Purr reviews! say when unsaved
+                buffers or uncommitted edits in the worktree would be lost.
 :Purr close      End the session: overlays and keys off, panel and the
                 side-by-side window closed; a worktree review's tab closed.
 
@@ -256,7 +258,10 @@ agent to read. The CLI (`bin/purr`, put it on PATH) runs in the checkout:
   purr reply <id> <note> [--target t]     answer a comment, leaving it open
   purr resolve <id> [note] [--target t]   resolve a comment with a note
   purr dir [target]                 print .purr/<key>
-  purr clean [target]               remove .purr/<key> and its worktree
+  purr clean [target] [--force]     remove .purr/<key> and its worktree;
+                                    refuses (exit 1) when uncommitted edits
+                                    in the worktree would be lost, unless
+                                    --force
   purr open [target]                run `nvim -c "Purr [target]"`: a review
                                     from the shell (`--print` shows it)
 

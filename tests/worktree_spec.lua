@@ -112,6 +112,21 @@ describe(":Purr reviews", function()
     assert.equal(1, vim.fn.isdirectory(dir .. "/.purr/" .. key))
   end)
 
+  it("reviews! warns about unsaved buffers and uncommitted edits", function()
+    assert.equal({ unsaved = {}, edited = false }, store.risks(dir, key))
+    vim.fn.writefile({ "edited" }, wt .. "/EDITED.md")
+    vim.cmd("edit " .. wt .. "/app/handlers/notebooks.py")
+    vim.api.nvim_buf_set_lines(0, 0, 0, false, { "# unsaved" })
+    assert.equal({ unsaved = { "app/handlers/notebooks.py" }, edited = true }, store.risks(dir, key))
+    answer, confirmed = 2, {}
+    picks = { feature_label }
+    vim.cmd("Purr reviews!")
+    answer = 1
+    assert.matches("1 unsaved buffer and uncommitted edits in the worktree will be lost", confirmed[1])
+    assert.truthy(vim.bo.modified)
+    assert.equal(1, vim.fn.filereadable(wt .. "/EDITED.md"))
+  end)
+
   it("reviews! removes the open review: closed, worktree, buffers and state gone", function()
     picks = { feature_label }
     vim.cmd("Purr reviews!")
@@ -125,6 +140,25 @@ describe(":Purr reviews", function()
   end)
 
   vim.ui.select, vim.fn.confirm = select, confirm
+end)
+
+describe("purr clean", function()
+  local function clean(...)
+    return vim.system({ root .. "/bin/purr", "clean", feature, ... }, { cwd = dir, text = true }):wait()
+  end
+
+  it("refuses to drop uncommitted edits in the worktree without --force", function()
+    vim.cmd("Purr " .. feature)
+    vim.cmd("Purr close")
+    vim.fn.writefile({ "edited" }, wt .. "/EDITED.md")
+    local res = clean()
+    assert.equal(1, res.code)
+    assert.matches("uncommitted edits in the worktree will be lost", res.stderr)
+    assert.equal(1, vim.fn.filereadable(wt .. "/EDITED.md"))
+    res = clean("--force")
+    assert.equal(0, res.code, res.stderr)
+    assert.equal(0, vim.fn.isdirectory(dir .. "/.purr/" .. key))
+  end)
 end)
 
 describe("a PR that isn't checked out", function()
