@@ -236,7 +236,7 @@ describe("real files", function()
     vim.cmd("Purr viewed")
     assert.truthy(review().viewed["app/handlers/notebooks.py"])
     assert.equal("app/legacy_acl.py", vim.b.purr_file)
-    assert.contains(panel_lines(), "    ✓ M notebooks.py 3")
+    assert.contains(panel_lines(), "    ✓ M notebooks.py ●3")
   end)
 end)
 
@@ -259,6 +259,27 @@ describe("the panel", function()
     assert.equal({ "chat", "Chat with Claude" }, { panel.state.view, panel_lines()[1] })
     vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Tab>", true, false, true), "mx", false)
     assert.equal("files", panel.state.view)
+  end)
+
+  it("names the views on its winbar, the shown one highlighted; the statusline is blank without a guide", function()
+    local function bar()
+      local w = panel.win()
+      local r = vim.api.nvim_eval_statusline(vim.wo[w].winbar, { winid = w, use_winbar = true, highlights = true })
+      local active = {}
+      for k, h in ipairs(r.highlights) do
+        if h.group == "PurrPanelTabActive" then
+          local stop = r.highlights[k + 1] and r.highlights[k + 1].start or #r.str
+          table.insert(active, vim.trim(r.str:sub(h.start + 1, stop)))
+        end
+      end
+      return { r.str, active[1] }
+    end
+    for _, v in ipairs({ "files", "comments", "chat" }) do
+      panel.show(v)
+      assert.equal({ " files   comments   chat ", v }, bar(), v)
+    end
+    panel.show("files")
+    assert.equal("", panel.statusline())
   end)
 
   it("<CR> on a file opens it in the code window, not the panel or the explorer", function()

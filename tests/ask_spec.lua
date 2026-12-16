@@ -218,6 +218,16 @@ local function chat_marks(name)
   return out
 end
 local function live() return chat_marks("purr.chat.live") end
+-- the panel's winbar as drawn: the views, then the thread's title; drawn
+-- `width` wide (default 70, so the titles fit), the panel's width restored
+local function winbar(w, width)
+  local was = vim.api.nvim_win_get_width(w)
+  vim.api.nvim_win_set_width(w, width or 70)
+  local str = vim.api.nvim_eval_statusline(vim.wo[w].winbar, { winid = w, use_winbar = true }).str
+  vim.api.nvim_win_set_width(w, was)
+  return str
+end
+local TABS = " files   comments   chat "
 --- The placeholder drawn on the input.
 local function placeholder()
   local ms = vim.api.nvim_buf_get_extmarks(ask.input_buf(), vim.api.nvim_get_namespaces()["purr.chat.input"], 0, -1,
@@ -302,7 +312,9 @@ describe("chat in real files", function()
     assert.equal(vim.split(ANSWER, "\n"), vim.list_slice(l, 6))
     -- drawn over the text: the title on the winbar, the anchored code above the first turn, the headers
     -- with the usage and a blank line above each turn, the question tinted, the tool line dim
-    assert.equal("%#PurrChatTitle#T1 · app/handlers/notebooks.py:26-29", vim.wo[panel.win()].winbar)
+    assert.equal(TABS .. " · T1 · app/handlers/notebooks.py:26-29", winbar(panel.win()))
+    assert.equal(TABS .. " · T1 · app/handlers/not…", winbar(panel.win(), 50), "the title cut to fit")
+    assert.equal(TABS, winbar(panel.win(), 26), "no room for the title")
     local d = chat_marks("purr.chat")
     local function at(row, field)
       local v = {}
@@ -400,7 +412,7 @@ describe("chat in real files", function()
     vim.wait(2000, function() return ask.runs.T2 and purr.session.threads[2].sessionId ~= nil end, 10)
     assert.truthy(ask.runs.T2, "running")
     assert.falsy(vim.bo[ask.buf()].modifiable)
-    assert.equal("%#PurrChatTitle#T2 · app/authz.py:8", vim.wo[panel.win()].winbar)
+    assert.equal(TABS .. " · T2 · app/authz.py:8", winbar(panel.win()))
     local st = live()
     assert.equal(#chat() - 1, st[1].row)
     local frame = st[1].virt_lines:match("^(%S+) thinking  <C%-c> stops$")
@@ -475,7 +487,7 @@ describe("chat in real files", function()
     vim.api.nvim_set_current_win(panel.input())
     vim.api.nvim_feedkeys(vim.keycode("<Tab>"), "x", false)
     assert.equal({ "files", nil, panel.win() }, { panel.state.view, panel.input(), vim.api.nvim_get_current_win() })
-    assert.equal("", vim.wo[panel.win()].winbar, "the chat's title goes with it")
+    assert.equal(TABS, winbar(panel.win()), "the chat's title goes with it")
     vim.cmd("Purr panel chat")
     vim.api.nvim_set_current_win(panel.input())
     vim.api.nvim_feedkeys("q", "x", false)
@@ -497,7 +509,7 @@ describe("chat in real files", function()
     assert.equal(w, vim.api.nvim_get_current_win())
     assert.equal(ask.hist.buf, vim.api.nvim_win_get_buf(w))
     assert.equal(nil, panel.input(), "no input under the history")
-    assert.equal("", vim.wo[w].winbar)
+    assert.equal(TABS, winbar(w), "no title over the history")
     assert.equal("chat", panel.state.view)
     local l = vim.api.nvim_buf_get_lines(ask.hist.buf, 0, -1, false)
     assert.equal({ "Chats", "", "  T1   app/handlers/notebooks.py:26-29  Why does search no longer filter?",
@@ -508,7 +520,7 @@ describe("chat in real files", function()
     vim.cmd("stopinsert")
     assert.equal(ask.buf(), vim.api.nvim_win_get_buf(w))
     assert.equal(panel.input(), vim.api.nvim_get_current_win())
-    assert.equal({ "T1", "%#PurrChatTitle#T1 · app/handlers/notebooks.py:26-29" }, { ask.shown, vim.wo[w].winbar })
+    assert.equal({ "T1", TABS .. " · T1 · app/handlers/notebooks.py:26-29" }, { ask.shown, winbar(w) })
     local cw = require("purr.overlay").code_win()
     assert.equal(dir .. "/app/handlers/notebooks.py", vim.fn.resolve(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(cw))))
     assert.equal(26, vim.api.nvim_win_get_cursor(cw)[1])

@@ -162,7 +162,8 @@ To try it without touching a real project, build the demo repo:
 The layout is your own explorer on the left, the code in the middle and the
 Purr panel on the right. The panel shows one view at a time: `files` (the
 review list, or the guide's sections), `comments` (the current file's
-comments and AI findings, in line order) or `chat`. `<Tab>` cycles the
+comments and AI findings, in line order) or `chat`, named on its winbar
+(a file's open comments and findings show as `●2`). `<Tab>` cycles the
 views, `q` hides the panel and `<CR>` opens the item under the cursor in the
 code window: a file, or the line of a comment or finding.
 

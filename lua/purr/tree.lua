@@ -67,6 +67,9 @@ function M.header(ctx)
   return { first, second, third }
 end
 
+--- A row's open comments and findings: "●2" (pure).
+function M.count(n) return "●" .. n end
+
 --- Lay out the tree. `entries` = model.build(…).files ({ file, viewed }); opts:
 ---   collapsed = { [dir] = true }, counts = { [path] = n } (comments + findings),
 ---   guide = a valid guide: the files flat in `entries` order (guide.order)
@@ -120,7 +123,8 @@ function M.build(entries, opts)
     local letter = model.letter(e.file)
     local n = counts[e.file.path] or 0
     local head = indent .. mark .. " "
-    local text = head .. letter .. " " .. name .. (n > 0 and (" " .. n) or "")
+    local count = n > 0 and M.count(n) or nil
+    local text = head .. letter .. " " .. name .. (count and (" " .. count) or "")
     local spans = { { #head, #head + 1, "PurrTreeStatus" .. letter:gsub("%?", "U") } }
     if opts.current == i then
       table.insert(spans, { #indent, #indent + #mark, "PurrTreeCurrent" })
@@ -128,7 +132,7 @@ function M.build(entries, opts)
       table.insert(spans, { #indent, #indent + #mark, e.viewed == "viewed" and "PurrTreeViewed" or "PurrTreeChanged" })
     end
     if e.viewed == "viewed" then table.insert(spans, { #head + 2, #head + 2 + #name, "PurrTreeDim" }) end
-    if n > 0 then table.insert(spans, { #text - #tostring(n), #text, "PurrTreeCount" }) end
+    if count then table.insert(spans, { #text - #count, #text, "PurrTreeCount" }) end
     if tag then
       text = text .. " " .. tag
       table.insert(spans, { #text - #tag, #text, "PurrTreeDim" })
@@ -173,8 +177,8 @@ function M.build(entries, opts)
             local sp = { { 4, 5, "PurrTreeStatus" .. letter:gsub("%?", "U") } }
             local n = counts[e.file.path] or 0
             if n > 0 then
-              row = row .. " " .. n
-              table.insert(sp, { #row - #tostring(n), #row, "PurrTreeCount" })
+              row = row .. " " .. M.count(n)
+              table.insert(sp, { #row - #M.count(n), #row, "PurrTreeCount" })
             end
             if dir then
               row = row .. " " .. dir

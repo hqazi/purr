@@ -75,18 +75,53 @@ function M.input_win(show)
   return w
 end
 
---- The statusline: the three views, the shown one highlighted, then the
---- progress of a guide being written (:Purr guide), if any.
-function M.statusline()
+--- `s` cut to `room` display cells, ending in "…" when cut ("" when there is no room).
+local function cut(s, room)
+  if vim.fn.strdisplaywidth(s) <= room then return s end
+  if room < 2 then return "" end
+  local n = vim.fn.strchars(s)
+  repeat
+    n = n - 1
+    s = vim.fn.strcharpart(s, 0, n) .. "…"
+  until vim.fn.strdisplaywidth(s) <= room
+  return s
+end
+
+--- The winbar: the three views, the shown one highlighted; in the chat
+--- view the thread's title follows after " · ", cut to the window's width.
+--- `win` defaults to the window being drawn (or the panel).
+function M.winbar(win)
   local p = M.state
-  local out = {}
+  local out, width = {}, 0
   for _, v in ipairs(M.views) do
     table.insert(out, ("%%#%s# %s %%*"):format(p and p.view == v and "PurrPanelTabActive" or "PurrPanelTab", v))
+    width = width + #v + 2
   end
-  local guide = require("purr.guidegen").status()
-  if guide then table.insert(out, ("%%#PurrPanelDim# %s%%*"):format((guide:gsub("%%", "%%%%")))) end
-  return table.concat(out, " ")
+  local bar = table.concat(out, " ")
+  width = width + #M.views - 1
+  local t = p and p.view == "chat" and require("purr.ask").title()
+  if t then
+    win = win or (vim.g.statusline_winid ~= 0 and vim.g.statusline_winid) or M.win()
+    t = cut(t, (win and vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_width(win) or 0) - width - 3)
+    if t ~= "" then bar = bar .. "%#PurrPanelDim# · %#PurrChatTitle#" .. t:gsub("%%", "%%%%") .. "%*" end
+  end
+  return bar
 end
+
+--- The statusline: the progress of a guide being written (:Purr guide), or blank.
+function M.statusline()
+  local guide = require("purr.guidegen").status()
+  if not guide then return "" end
+  return ("%%#PurrPanelDim# %s%%*"):format((guide:gsub("%%", "%%%%")))
+end
+
+--- Redraw the panel's winbar and statusline (not headless: Neovim 0.12
+--- aborts redrawing past column 80 without a UI).
+function M.redraw_bars()
+  if #vim.api.nvim_list_uis() > 0 and M.win() then vim.cmd("redrawstatus!") end
+end
+
+M.WINBAR = "%!v:lua.require'purr.panel'.winbar()"
 
 local win_opts = {
   number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", list = false, spell = false,
@@ -96,7 +131,7 @@ local win_opts = {
   statusline = "%!v:lua.require'purr.panel'.statusline()",
   -- a sidebar next to the code
   winhighlight = "Normal:PurrPanelNormal",
-  winbar = "", -- the chat sets its thread's title here
+  winbar = M.WINBAR, -- the views; in the chat, the thread's title
 }
 
 local function set_win_opts(w, view)
@@ -308,8 +343,7 @@ function M.show(view)
   M.render()
   -- the input sits under the chat while it shows a thread
   M.input_win(view == "chat" and require("purr.ask").on_show())
-  -- not headless: Neovim 0.12 aborts redrawing past column 80 without a UI
-  if #vim.api.nvim_list_uis() > 0 then vim.cmd("redrawstatus!") end
+  M.redraw_bars()
 end
 
 function M.hide()

@@ -209,9 +209,9 @@ describe("the demo guide in real files", function()
   it("orders the panel's tree by the guide, grouped", function()
     local t = tree()
     assert.equal({ "0 of 8 files viewed" }, { t[2] })
-    assert.equal({ "Overview", "To read", "  M notebooks.py 2 app/handlers", "  A authz.py app",
-      "  M notebooks.py 1 app/repo", "  A 0007_notebook_members.sql 1 migrations", "  A test_notebooks_authz.py tests",
-      "Skim or trust", "  D legacy_acl.py app · skim", "  R notebooks.md 1 docs · skim",
+    assert.equal({ "Overview", "To read", "  M notebooks.py ●2 app/handlers", "  A authz.py app",
+      "  M notebooks.py ●1 app/repo", "  A 0007_notebook_members.sql ●1 migrations", "  A test_notebooks_authz.py tests",
+      "Skim or trust", "  D legacy_acl.py app · skim", "  R notebooks.md ●1 docs · skim",
       "  M api_types.py app/generated · trust" }, vim.list_slice(t, 5))
     assert.equal("app/handlers/notebooks.py", s.files[1].path)
   end)
@@ -269,7 +269,7 @@ describe("the demo guide in real files", function()
     assert.matches("dismissed", virt_text(13)[1])
     -- F2 dismissed: migrations has no count left; F1 promoted: handlers counts the comment
     assert.contains(tree(), "  A 0007_notebook_members.sql migrations")
-    assert.contains(tree(), "  M notebooks.py 2 app/handlers")
+    assert.contains(tree(), "  M notebooks.py ●2 app/handlers")
   end)
 
   it("shows the AI sections in the overview; <CR> on a finding opens its line", function()

@@ -211,7 +211,7 @@ describe("the Purr panel with guide sections", function()
     assert.equal("To read", ls[6])
     assert.equal("▸ 1. Routes: the read handlers call can_read", ls[7])
     assert.truthy(vim.tbl_contains(ls, "Skim or trust"), vim.inspect(ls))
-    assert.equal({ "▸ 1. Routes: the read handlers call can_read", "    M notebooks.py 2 app/handlers" }, current(buf))
+    assert.equal({ "▸ 1. Routes: the read handlers call can_read", "    M notebooks.py ●2 app/handlers" }, current(buf))
     vim.cmd("Purr viewed") -- section 1 viewed, on to section 2
     ls = lines(buf)
     assert.equal("✓ 1. Routes: the read handlers call can_read", ls[7])

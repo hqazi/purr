@@ -270,7 +270,8 @@ no blank lines between turns. It is never modifiable by the user
 finished answer's tool calls are folded into one line
 (`ask.tools_summary`, from the tool names saved on the answer as `tools`);
 a running answer shows them one by one. Everything else is drawn: the
-thread's title on the chat window's winbar, and extmarks from
+thread's title on the panel's winbar after the views (`panel.winbar`
+asks `ask.title`, cut to the window's width), and extmarks from
 `ask.decorations` (pure) and `decorate`: the anchored code as virtual
 lines above the first turn, under the empty first line (virtual lines
 *above* a buffer's first line only show once you scroll past it, and

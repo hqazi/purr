@@ -62,6 +62,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The panel's views (`files comments chat`) are on its winbar, not its
+  statusline; in the chat view the thread's title follows them, cut to fit.
+  The statusline only shows a guide being written. The files view shows a
+  row's open comments and findings as `●2`, not a bare `2`.
+
 - `:Purr <pr>` and `:Purr prs` no longer freeze Neovim while `gh` and
   `git fetch` run: they run in the background ("fetching PR #n…") and the
   review opens when they are done. A second `:Purr <pr>` meanwhile is

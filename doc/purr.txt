@@ -141,10 +141,12 @@ and x dismisses it; a asks Claude about it; q closes.
 3. The Purr panel                                                 *purr-panel*
 
 One split on the right (`panel_width`, `winfixwidth`) with one view at a
-time; its statusline shows `files comments chat`.
+time; its winbar shows `files comments chat`, the shown view highlighted,
+and in the chat view the thread's title after it. Its statusline shows the
+progress of a guide being written, or nothing.
 
   files      the review list in review order: status letter, ✓ viewed,
-             comment/finding counts, the current file highlighted. With guide
+             open comments and findings as `●2`, the current file highlighted. With guide
              sections: the sections under "To read" / "Skim or trust", each
              with its files, the current section highlighted. <CR> opens the
              file, or the section's first hunk, in the middle window.

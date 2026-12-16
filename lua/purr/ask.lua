@@ -722,12 +722,25 @@ local function header_chunks(d, line)
   return chunks
 end
 
---- The title of the thread on the winbar of every window showing the chat.
+--- The title of the thread on the winbar of every window showing the chat:
+--- the panel's winbar (panel.winbar) puts it after the views.
 local function title_bar(b, t)
+  local panel = require("purr.panel")
   local bar = "%#PurrChatTitle#" .. title(t):gsub("%%", "%%%%")
   for _, w in ipairs(vim.fn.win_findbuf(b)) do
-    vim.api.nvim_set_option_value("winbar", bar, { scope = "local", win = w })
+    if w ~= panel.win() then vim.api.nvim_set_option_value("winbar", bar, { scope = "local", win = w }) end
   end
+  panel.redraw_bars()
+end
+
+--- The title of the thread the panel's chat shows ("T1 · app/x.py:3"), or
+--- nil: no thread yet, or the history shown.
+function M.title()
+  local panel = require("purr.panel")
+  local t = M.shown and by_id(M.shown)
+  local w = panel.win()
+  if not (t and w and vim.api.nvim_win_get_buf(w) == panel.state.pst.chat.buf) then return nil end
+  return title(t)
 end
 
 --- While thread `t` answers, a status line under the last line (spinner,
@@ -1194,7 +1207,8 @@ function M.history()
   M.render_history()
   local w = panel.win()
   vim.api.nvim_win_set_buf(w, M.hist.buf)
-  vim.api.nvim_set_option_value("winbar", "", { scope = "local", win = w })
+  -- the panel's winbar: the views, no thread title over the history
+  vim.api.nvim_set_option_value("winbar", panel.WINBAR, { scope = "local", win = w })
   panel.input_win(false)
   vim.api.nvim_set_current_win(w)
   local first = 3

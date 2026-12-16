@@ -56,9 +56,11 @@ describe("tree.build", function()
   entries[3].viewed = "viewed"
   it("lays out directories, squashes single-child chains and counts", function()
     local t = tree.build(entries, { counts = { ["app/x.py"] = 2 } })
-    assert.equal({ "Overview", "  M README.md", "▾ app/", "  ▾ generated/", "      A types.py", "  ✓ M x.py 2",
+    assert.equal({ "Overview", "  M README.md", "▾ app/", "  ▾ generated/", "      A types.py", "  ✓ M x.py ●2",
       "▾ lib/deep/", "    D one.py" }, t.lines)
     assert.equal({ 2, 5, 6, 8 }, t.file_line)
+    local count = vim.tbl_filter(function(h) return h[4] == "PurrTreeCount" end, t.hls)
+    assert.equal({ { 5, #"  ✓ M x.py ", #"  ✓ M x.py ●2", "PurrTreeCount" } }, count, "●2 highlighted as a whole")
   end)
   it("collapses a directory to its count", function()
     local t = tree.build(entries, { collapsed = { app = true } })
