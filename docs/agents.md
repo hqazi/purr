@@ -75,7 +75,7 @@ purr comments [target] [--json] [--github]  print the open comments, or a PR's u
 purr reply <id> <note> [--target t]    answer a comment, leaving it open
 purr resolve <id> [note] [--target t]  mark a comment resolved, with a note
 purr dir [target]                      print .purr/<key> (creates nothing)
-purr clean [target]                    remove .purr/<key> and its worktree
+purr clean [target] [--force]          remove .purr/<key> and its worktree; refuses (exit 1) with uncommitted edits in it unless --force
 purr open [target]                     open Neovim with that review (for people, not agents)
 ```
 

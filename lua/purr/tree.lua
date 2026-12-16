@@ -67,6 +67,9 @@ function M.header(ctx)
   return { first, second, third }
 end
 
+--- A row's open comments and findings: "●2" (pure).
+function M.count(n) return "●" .. n end
+
 --- Lay out the tree. `entries` = model.build(…).files ({ file, viewed }); opts:
 ---   collapsed = { [dir] = true }, counts = { [path] = n } (comments + findings),
 ---   guide = a valid guide: the files flat in `entries` order (guide.order)
@@ -120,7 +123,8 @@ function M.build(entries, opts)
     local letter = model.letter(e.file)
     local n = counts[e.file.path] or 0
     local head = indent .. mark .. " "
-    local text = head .. letter .. " " .. name .. (n > 0 and (" " .. n) or "")
+    local count = n > 0 and M.count(n) or nil
+    local text = head .. letter .. " " .. name .. (count and (" " .. count) or "")
     local spans = { { #head, #head + 1, "PurrTreeStatus" .. letter:gsub("%?", "U") } }
     if opts.current == i then
       table.insert(spans, { #indent, #indent + #mark, "PurrTreeCurrent" })
@@ -128,7 +132,7 @@ function M.build(entries, opts)
       table.insert(spans, { #indent, #indent + #mark, e.viewed == "viewed" and "PurrTreeViewed" or "PurrTreeChanged" })
     end
     if e.viewed == "viewed" then table.insert(spans, { #head + 2, #head + 2 + #name, "PurrTreeDim" }) end
-    if n > 0 then table.insert(spans, { #text - #tostring(n), #text, "PurrTreeCount" }) end
+    if count then table.insert(spans, { #text - #count, #text, "PurrTreeCount" }) end
     if tag then
       text = text .. " " .. tag
       table.insert(spans, { #text - #tag, #text, "PurrTreeDim" })
@@ -173,8 +177,8 @@ function M.build(entries, opts)
             local sp = { { 4, 5, "PurrTreeStatus" .. letter:gsub("%?", "U") } }
             local n = counts[e.file.path] or 0
             if n > 0 then
-              row = row .. " " .. n
-              table.insert(sp, { #row - #tostring(n), #row, "PurrTreeCount" })
+              row = row .. " " .. M.count(n)
+              table.insert(sp, { #row - #M.count(n), #row, "PurrTreeCount" })
             end
             if dir then
               row = row .. " " .. dir
@@ -234,30 +238,10 @@ end
 
 -- Panel ----------------------------------------------------------------------------------
 
-local function set_hl()
-  local function set(name, link) vim.api.nvim_set_hl(0, name, { link = link, default = true }) end
-  set("PurrTreeOverview", "Title")
-  set("PurrTreeDir", "Directory")
-  set("PurrTreeStatusA", "Added")
-  set("PurrTreeStatusU", "Added")
-  set("PurrTreeStatusM", "Changed")
-  set("PurrTreeStatusR", "Changed")
-  set("PurrTreeStatusD", "Removed")
-  set("PurrTreeTarget", "Title")
-  set("PurrTreeCurrent", "DiagnosticInfo")
-  set("PurrTreeViewed", "DiagnosticOk")
-  set("PurrTreeChanged", "DiagnosticWarn")
-  set("PurrTreeCount", "DiagnosticInfo")
-  set("PurrTreeDim", "Comment")
-  set("PurrTreeGroup", "Statement")
-  set("PurrTreeSection", "Title")
-end
-
 --- Redraw the tree into `st.tree.buf` (the panel's state; keeps the cursor line).
 function M.render(st)
   local tr = st.tree
   if not (tr and tr.buf and vim.api.nvim_buf_is_valid(tr.buf)) then return end
-  set_hl()
   local ov = require("purr.overlay")
   local step = tr.sections and ov.current_step()
   local sess = st.session
@@ -269,15 +253,7 @@ function M.render(st)
   vim.bo[tr.buf].modifiable = true
   vim.api.nvim_buf_set_lines(tr.buf, 0, -1, false, t.lines)
   vim.bo[tr.buf].modifiable = false
-  vim.api.nvim_buf_clear_namespace(tr.buf, ns, 0, -1)
-  for _, h in ipairs(t.hls) do
-    vim.api.nvim_buf_set_extmark(tr.buf, ns, h[1], h[2], { end_col = h[3], hl_group = h[4] })
-  end
+  require("purr.util").apply_hls(tr.buf, ns, t.hls)
 end
-
-vim.api.nvim_create_autocmd("ColorScheme", {
-  group = vim.api.nvim_create_augroup("purr.tree.hl", {}),
-  callback = set_hl,
-})
 
 return M

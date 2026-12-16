@@ -46,9 +46,6 @@ M.config = vim.deepcopy(M.defaults)
 --- The open review: { top, home, target, files, warnings, args, review, model, from_disk } or nil.
 M.session = nil
 
-M.subcommands = { "next", "prev", "viewed", "overlay", "layout", "comment", "ask", "overview", "panel", "close",
-  "refresh", "clean", "comments", "submit", "chat", "threads", "collapse", "reviews", "guide", "prs" }
-
 --- The keys of `config.file_keys` as mapped (pure): bare ones after `config.prefix`, "" for one that is
 --- off. A value is a full key when it starts with `<`, `]` or `[` or is longer than one key, so
 --- "<localleader>v", "]]" and "gd" are used as written. The exception is a value equal to the action's
@@ -77,15 +74,9 @@ local function notify(msg, level)
 end
 M.notify = notify
 
---- Resolve `words` (a target, §3) in `cwd`, add the exclude entry, write
---- target.json and compute the diff. Returns
---- { top, home, target, files, sections, warnings, guide, guide_result } or nil and
---- an error. `top` is where the code is, `home` the checkout that holds
---- `.purr/` (the same unless the review has a worktree). `files` are in review order (guide.order); `sections` is
---- guide.sections over them (nil without guide sections; guide.steps(sections)
---- is the section-hunk reading order); `guide` is nil when absent or invalid,
---- `guide_result` its { errors, warnings }. No UI.
-function M.prepare(cwd, words)
+--- The first, local step of `prepare`: the checkout that holds `.purr/` and
+--- the parsed spec, or nil and an error.
+local function parse_target(cwd, words)
   local here = git.toplevel(cwd)
   if not here then return nil, "not in a git checkout" end
   local home, wkey = store.home(here)
@@ -98,8 +89,11 @@ function M.prepare(cwd, words)
   if not spec then return nil, perr end
   local ok, xerr = store.ensure_exclude(home)
   if not ok then return nil, xerr end
-  local t, warnings = target.resolve(home, spec)
-  if not t then return nil, warnings end
+  return home, spec
+end
+
+--- The last step of `prepare`, once target `t` is resolved: the worktree, the diff, target.json and the guide.
+local function finish_prepare(home, t, warnings)
   local top = home
   if M.config.worktree and target.needs_worktree(home, t) then
     top = store.worktree(home, t.key)
@@ -117,6 +111,42 @@ function M.prepare(cwd, words)
   files = guide.order(g, files)
   return { top = top, home = home, target = t, files = files, sections = guide.sections(g, files), warnings = warnings,
     guide = g, guide_result = gres }
+end
+
+--- Resolve `words` (a target, §3) in `cwd`, add the exclude entry, write
+--- target.json and compute the diff. Returns
+--- { top, home, target, files, sections, warnings, guide, guide_result } or nil and
+--- an error. `top` is where the code is, `home` the checkout that holds
+--- `.purr/` (the same unless the review has a worktree). `files` are in review order (guide.order); `sections` is
+--- guide.sections over them (nil without guide sections; guide.steps(sections)
+--- is the section-hunk reading order); `guide` is nil when absent or invalid,
+--- `guide_result` its { errors, warnings }. No UI.
+function M.prepare(cwd, words)
+  local home, spec = parse_target(cwd, words)
+  if not home then return nil, spec end
+  local t, warnings = target.resolve(home, spec)
+  if not t then return nil, warnings end
+  return finish_prepare(home, t, warnings)
+end
+
+--- `prepare` with the network part of a PR (`gh pr view`, a fetch) in the
+--- background: `cb(s)` or `cb(nil, err)`. For a PR it returns the PR's number
+--- and calls `cb` later, on the main loop; for anything else `cb` has been called when it returns.
+function M.prepare_async(cwd, words, cb)
+  local home, spec = parse_target(cwd, words)
+  if not home then return cb(nil, spec) end
+  if spec.kind ~= "pr" then
+    local t, warnings = target.resolve(home, spec)
+    if not t then return cb(nil, warnings) end
+    return cb(finish_prepare(home, t, warnings))
+  end
+  target.fetch_pr(home, spec, function(pr, err)
+    if not pr then return cb(nil, err) end
+    local t, warnings = target.resolve_pr(home, pr)
+    if not t then return cb(nil, warnings) end
+    cb(finish_prepare(home, t, warnings))
+  end)
+  return spec.number
 end
 
 --- Fill in the review, the viewed marks (model), from_disk and the chats.
@@ -143,20 +173,12 @@ function M.fetch_github()
   end)
 end
 
---- :Purr [target]: resolve (in `cwd`, default the current directory) and start
---- the session: overlay on, the panel on the right, the first file in review
---- order in the current window; for a PR, the overview in its tab on top. `:Purr` with a session open goes back to the
---- current file.
-function M.open(words, cwd)
-  words = words or {}
+--- The PR `:Purr` is fetching in the background, if any.
+local fetching
+
+--- Start session `s` from `prepare` (or report `err`): the UI, the watcher, the GitHub threads.
+local function start(s, err, words)
   local ov = require("purr.overlay")
-  if M.session and #words == 0 and not cwd then
-    local tab = M.session.tab
-    if tab and vim.api.nvim_tabpage_is_valid(tab) then vim.api.nvim_set_current_tabpage(tab) end
-    ov.open_file(ov.current() or ov.order(M.session)[1])
-    return M.session
-  end
-  local s, err = M.prepare(cwd or vim.fn.getcwd(), words)
   if not s then return notify(err, vim.log.levels.ERROR) end
   s.args = words
   for _, w in ipairs(s.warnings) do notify(w, vim.log.levels.WARN) end
@@ -175,11 +197,45 @@ function M.open(words, cwd)
   M.watch(s)
   ov.start(s)
   require("purr.panel").open(s, "files")
-  if s.sections then ov.open_step(1) else ov.open_file(ov.order(s)[1]) end
-  if s.target.kind == "pr" then require("purr.overview").show() end
+  if s.sections then ov.open_step(1) else ov.open_file(1) end
+  if s.target.kind == "pr" then require("purr.overview").open() end
   M.fetch_github()
   M.offer_guide(s)
   return s
+end
+
+--- :Purr [target]: resolve (in `cwd`, default the current directory) and start
+--- the session: overlay on, the panel on the right, the first file in review
+--- order in the current window; for a PR, the overview in a float on top. `:Purr` with a session open goes back to the
+--- current file. A PR's `gh pr view` and fetch run in the background: then it
+--- returns at once and the session starts when they are done.
+function M.open(words, cwd)
+  words = words or {}
+  local ov = require("purr.overlay")
+  if M.session and #words == 0 and not cwd then
+    local tab = M.session.tab
+    if tab and vim.api.nvim_tabpage_is_valid(tab) then vim.api.nvim_set_current_tabpage(tab) end
+    ov.open_file(ov.current() or 1)
+    return M.session
+  end
+  local spec = fetching and target.parse(words)
+  if spec and spec.kind == "pr" then
+    return M.notify(("already fetching PR #%d…"):format(fetching), vim.log.levels.WARN)
+  end
+  local before, async, result = M.session, false, nil
+  local number = M.prepare_async(cwd or vim.fn.getcwd(), words, function(s, err)
+    if async then
+      fetching = nil
+      -- another session opened while this one was fetching: it wins
+      if M.session and M.session ~= before then return end
+    end
+    result = start(s, err, words)
+  end)
+  if number then
+    async, fetching = true, number
+    M.notify(("fetching PR #%d…"):format(number))
+  end
+  return result
 end
 
 --- The PRs whose guide was already offered this Neovim session, by key.
@@ -206,25 +262,6 @@ function M.offer_guide(s)
       if choice and models[i] and M.session == s then gen.start(models[i]) end
     end)
   end)
-end
-
---- :Purr prs: pick one of your open PRs, or one that waits for your review, and open it.
-function M.prs()
-  local top = git.toplevel(vim.fn.getcwd())
-  if not top then return notify("not in a git checkout", vim.log.levels.ERROR) end
-  local home = store.home(top)
-  local groups, err = target.pr_list(top)
-  if not groups then return notify(err, vim.log.levels.ERROR) end
-  local open = {}
-  for _, e in ipairs(store.reviews(home)) do
-    if e.target.kind == "pr" then open[e.target.number] = e.open end
-  end
-  local rows = target.pr_rows(groups, { open = open })
-  if #rows == 0 then return notify("no open PRs for you here") end
-  vim.ui.select(rows, { prompt = "purr PRs (review requested first)", format_item = function(r) return r.text end },
-    function(row)
-      if row then M.open({ tostring(row.number) }) end
-    end)
 end
 
 --- Say what is wrong with the guide, if anything.
@@ -372,13 +409,17 @@ function M.clean()
   if not home then return notify(key, vim.log.levels.ERROR) end
   local d = store.dir(home, key)
   if vim.fn.isdirectory(d) == 0 then return notify("nothing at " .. d) end
-  if vim.fn.confirm("Delete " .. d .. "?", "&Yes\n&No", 2) ~= 1 then return end
+  local warn = store.risk_text(store.risks(home, key))
+  local msg = "Delete " .. d .. "?" .. (warn and "\n" .. warn or "")
+  if vim.fn.confirm(msg, "&Yes\n&No", 2) ~= 1 then return end
   M.remove(home, key)
   notify("removed " .. d)
 end
 
 --- Remove review `key` of `home`: its worktree (with the buffers of its files)
---- and its `.purr/<key>/`. Closes it first when it is the open one.
+--- and its `.purr/<key>/`. Closes it first when it is the open one. Unsaved
+--- buffers and uncommitted edits go too: callers confirm first, with
+--- `store.risk_text(store.risks(home, key))` in the message.
 function M.remove(home, key)
   local s = M.session
   if s and s.home == home and s.target.key == key then M.close() end
@@ -387,30 +428,6 @@ function M.remove(home, key)
     if vim.api.nvim_buf_get_name(b):sub(1, #wt) == wt then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
   end
   return store.clean(home, key)
-end
-
---- :Purr reviews: pick a review in `.purr/` and open it; `:Purr reviews!` (`remove`) removes the one you pick
---- instead, after a confirm.
-function M.reviews(remove)
-  local home
-  if M.session then
-    home = M.session.home
-  else
-    local top = git.toplevel(vim.fn.getcwd())
-    if not top then return notify("not in a git checkout", vim.log.levels.ERROR) end
-    home = store.home(top)
-  end
-  local list = store.reviews(home)
-  if #list == 0 then return notify("no reviews in " .. store.root(home)) end
-  vim.ui.select(list, { prompt = remove and "purr reviews: remove" or "purr reviews", format_item = store.label },
-    function(e)
-      if not e then return end
-      if not remove then return M.open(target.words(e.target), home) end
-      if vim.fn.confirm(("Remove the review %s (comments, chats%s)?"):format(e.key,
-        e.worktree and ", worktree" or ""), "&Yes\n&No", 2) ~= 1 then return end
-      M.remove(home, e.key)
-      M.notify("removed " .. e.key)
-    end)
 end
 
 --- :Purr comments: the open comments in the quickfix list.
@@ -424,66 +441,65 @@ function M.comments()
   vim.cmd("copen")
 end
 
-local needs_session = { next = true, prev = true, viewed = true, overlay = true, comment = true, layout = true,
-  panel = true, overview = true, ask = true, chat = true, threads = true, collapse = true, guide = true }
+local function ov() return require("purr.overlay") end
 
---- :Purr dispatch on its words; `o` = the user command's opts (range, bang).
+--- The :Purr subcommands: `run(words, o)` gets the command's words (the subcommand first) and the user
+--- command's opts; `session`: it needs an open review.
+M.commands = {
+  next = { session = true, desc = "next change in review order", run = function() return ov().step_hunk(1) end },
+  prev = { session = true, desc = "previous change in review order", run = function() return ov().step_hunk(-1) end },
+  viewed = { session = true, desc = "toggle viewed, open the next unviewed", run = function() return ov().viewed() end },
+  overlay = { session = true, desc = "show / hide the diff", run = function() return ov().toggle() end },
+  layout = { session = true, desc = "inline or side by side",
+    run = function(words) return ov().set_layout(words[2]) end },
+  comment = { session = true, desc = "comment on the line, range or file", run = function(_, o)
+    local ranged = (o.range or 0) > 0
+    if o.bang then return ov().comment(nil, nil, true) end
+    return ranged and ov().comment(o.line1, o.line2) or ov().comment()
+  end },
+  ask = { session = true, desc = "ask Claude about the line or range",
+    run = function(words, o) return require("purr.ask").ask(o, table.concat(words, " ", 2)) end },
+  overview = { session = true, desc = "the overview (a float), or close it",
+    run = function() return require("purr.overview").toggle() end },
+  panel = { session = true, desc = "show a panel view, or show / hide the panel",
+    run = function(words) return require("purr.panel").toggle(words[2]) end },
+  chat = { session = true, desc = "show / hide the chat", run = function() return require("purr.ask").toggle() end },
+  threads = { session = true, desc = "the chats in the quickfix list", run = function() return require("purr.ask").list() end },
+  collapse = { session = true, desc = "fold the box under the cursor, or all",
+    run = function(_, o) return ov().collapse(o.bang) end },
+  guide = { session = true, desc = "write the guide with Claude",
+    run = function(words) return require("purr.guidegen").start(words[2]) end },
+  close = { desc = "end the session", run = function() return M.close() end },
+  refresh = { desc = "re-diff and reload", run = function()
+    M.refresh()
+    return M.fetch_github()
+  end },
+  clean = { desc = "delete this review's .purr/<key>/", run = function() return M.clean() end },
+  comments = { desc = "the open comments in the quickfix list", run = function() return M.comments() end },
+  home = { desc = "the dashboard: your reviews and PRs", run = function() return require("purr.dashboard").open("reviews") end },
+  reviews = { desc = "the dashboard's Reviews tab", run = function() return require("purr.dashboard").open("reviews") end },
+  prs = { desc = "the dashboard's Pull requests tab", run = function() return require("purr.dashboard").open("prs") end },
+  submit = { desc = "post the review to GitHub", run = function() return require("purr.submit").open() end },
+}
+
+--- The subcommands' names, sorted.
+M.subcommands = vim.tbl_keys(M.commands)
+table.sort(M.subcommands)
+
+--- :Purr dispatch on its words; `o` = the user command's opts (range, bang). An unknown first word is a target.
 function M.command(words, o)
   o = o or {}
   local sub = words[1]
   -- `:Purr comment!` means `:Purr! comment`
-  if sub and #sub > 1 and sub:sub(-1) == "!" and vim.tbl_contains(M.subcommands, sub:sub(1, -2)) then
+  if sub and #sub > 1 and sub:sub(-1) == "!" and M.commands[sub:sub(1, -2)] then
     sub = sub:sub(1, -2)
     words = vim.list_extend({ sub }, words, 2)
     o = vim.tbl_extend("force", o, { bang = true })
   end
-  if needs_session[sub] and not M.session then return notify("no review open: :Purr [target]", vim.log.levels.WARN) end
-  local ov = require("purr.overlay")
-  if sub == "refresh" then
-    M.refresh()
-    return M.fetch_github()
-  elseif sub == "close" then
-    return M.close()
-  elseif sub == "clean" then
-    return M.clean()
-  elseif sub == "comments" then
-    return M.comments()
-  elseif sub == "reviews" then
-    return M.reviews(o.bang)
-  elseif sub == "prs" then
-    return M.prs()
-  elseif sub == "submit" then
-    return require("purr.submit").open()
-  elseif sub == "next" or sub == "prev" then
-    return ov.step_hunk(sub == "next" and 1 or -1)
-  elseif sub == "viewed" then
-    return ov.viewed()
-  elseif sub == "overlay" then
-    return ov.toggle()
-  elseif sub == "layout" then
-    return ov.set_layout(words[2])
-  elseif sub == "panel" then
-    return require("purr.panel").toggle(words[2])
-  elseif sub == "overview" then
-    return require("purr.overview").toggle()
-  elseif sub == "comment" then
-    local ranged = (o.range or 0) > 0
-    if o.bang then return ov.comment(nil, nil, true) end
-    return ranged and ov.comment(o.line1, o.line2) or ov.comment()
-  elseif sub == "ask" then
-    return require("purr.ask").ask(o, table.concat(words, " ", 2))
-  elseif sub == "chat" then
-    return require("purr.ask").toggle()
-  elseif sub == "threads" then
-    return require("purr.ask").list()
-  elseif sub == "collapse" then
-    return ov.collapse(o.bang)
-  elseif sub == "guide" then
-    return require("purr.guidegen").start(words[2])
-  elseif vim.tbl_contains(M.subcommands, sub) then
-    return notify(":Purr " .. sub .. " is not built yet", vim.log.levels.WARN)
-  end
-  return M.open(words)
+  local c = sub and M.commands[sub]
+  if not c then return M.open(words) end
+  if c.session and not M.session then return notify("no review open: :Purr [target]", vim.log.levels.WARN) end
+  return c.run(words, o)
 end
 
 --- Completion: subcommands, --base, local branches; panel views after

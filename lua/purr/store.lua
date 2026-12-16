@@ -157,6 +157,31 @@ function M.label(e)
   return table.concat(parts, " · ")
 end
 
+--- What removing review `key` would lose: { unsaved = { path… }, edited = bool }.
+--- `unsaved` lists the modified buffers under its worktree (paths relative to
+--- it); `edited` is whether the worktree has uncommitted changes.
+function M.risks(top, key)
+  local wt = M.worktree(top, key)
+  local prefix = wt .. "/"
+  local unsaved = {}
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    local name = vim.api.nvim_buf_get_name(b)
+    if name:sub(1, #prefix) == prefix and vim.bo[b].modified then table.insert(unsaved, name:sub(#prefix + 1)) end
+  end
+  local edited = vim.uv.fs_stat(wt .. "/.git") ~= nil and require("purr.git").dirty(wt)
+  return { unsaved = unsaved, edited = edited }
+end
+
+--- The warning for `risks` (from `M.risks`), or nil when nothing would be lost (pure).
+function M.risk_text(risks)
+  local parts = {}
+  local n = #(risks.unsaved or {})
+  if n > 0 then table.insert(parts, ("%d unsaved buffer%s"):format(n, n == 1 and "" or "s")) end
+  if risks.edited then table.insert(parts, "uncommitted edits in the worktree") end
+  if #parts == 0 then return nil end
+  return table.concat(parts, " and ") .. " will be lost"
+end
+
 --- Delete `.purr/<key>`, its worktree included. Returns true if there was
 --- something to delete.
 function M.clean(top, key)

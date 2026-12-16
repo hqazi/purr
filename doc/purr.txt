@@ -45,9 +45,37 @@ worktree, so pickers, :grep and the LSP see the reviewed code. Your branch
 and uncommitted work stay as they are; no branch is created. `:Purr close`
 closes the tab and keeps the worktree; opening the review again moves it to
 the target's head unless you changed files in it. The worktree has only
-tracked files (no dependencies or build output). `:Purr` and the CLI run
+tracked files (no dependencies or build output; install them there if your
+LSP needs them, and add `.purr` to the excludes of a language server that
+indexes ignored directories). `:Purr` and the CLI run
 inside a worktree act on its review. `setup({ worktree = false })` opens
 such targets as read-only buffers instead.
+
+                                                              *purr-dashboard*
+:Purr home                                                       *:Purr-home*
+    A float with two tabs. Reviews: under "Here", what `:Purr` would open
+    (uncommitted changes; the current branch against the default branch)
+    with its file count, then every review in `.purr/` with its files
+    viewed, open comments, guide, worktree, a merged or closed PR, `⚠ edited`
+    or `⚠ unsaved` when removing it would lose work, and when it was last
+    opened; `▸` marks the open one. Pull requests: `gh pr list` in the
+    background, those that wait for your review (`review-requested:@me`)
+    first, then your own (`--author @me`), with draft, author and age, and
+    "in .purr/" when you have a review of it. Keys in the float:
+      R  P  <Tab>   Reviews / Pull requests / the other tab
+      <CR>          open the row (the review, the changes, the PR)
+      dd            remove the review, after a confirm that says when
+                    unsaved buffers or uncommitted worktree edits are lost
+      D             remove every review of a merged or closed PR, after
+                    one confirm that lists them
+      r             refresh
+      g?            the keys
+      q  <Esc>      close
+    Highlights: `PurrDashTab`, `PurrDashTabActive`, `PurrDashTitle`,
+    `PurrDashDim`, `PurrDashWarn`.
+:Purr reviews    The dashboard on its Reviews tab.
+:Purr prs        The dashboard on its Pull requests tab. A PR opened without
+                a guide offers to write one (`guide` in |purr-setup|).
 
 Data lives in `<top>/.purr/<key>/` (`changes`, `branch-<slug>`, `pr-<n>`),
 excluded from git: `target.json`, `review.json`, `comments.md`, `threads/`,
@@ -114,7 +142,7 @@ your own mappings of the same keys there until `:Purr close`
   <localleader>H    collapse all boxes (expand them when all are collapsed)
   <localleader>a    ask Claude about the line or selection
   <localleader>A    same, with the stronger model
-  <localleader>o    the overview in its own tab, or back to the review
+  <localleader>o    the overview in a float, or close it
   <localleader><Tab> show / hide the Purr panel
   g?                the list of these keys in a float (q or <Esc> closes it);
                     also in the panel
@@ -141,10 +169,12 @@ and x dismisses it; a asks Claude about it; q closes.
 3. The Purr panel                                                 *purr-panel*
 
 One split on the right (`panel_width`, `winfixwidth`) with one view at a
-time; its statusline shows `files comments chat`.
+time; its winbar shows `files comments chat`, the shown view highlighted,
+and in the chat view the thread's title after it. Its statusline shows the
+progress of a guide being written, or nothing.
 
   files      the review list in review order: status letter, ✓ viewed,
-             comment/finding counts, the current file highlighted. With guide
+             open comments and findings as `●2`, the current file highlighted. With guide
              sections: the sections under "To read" / "Skim or trust", each
              with its files, the current section highlighted. <CR> opens the
              file, or the section's first hunk, in the middle window.
@@ -171,24 +201,25 @@ lines in the code window and its chat in the panel; H goes back to the
 chat.
 
                                                                *purr-overview*
-The overview is a dashboard of the whole review in a tab page of its own:
+The overview is a dashboard of the whole review in a float over the review:
 target header, AI overview, decisions, findings, flows, the sections (TO
 READ / SKIM OR TRUST), the description (folded with a guide), your open
 comments and, for a PR, ON GITHUB (the unresolved threads and the
 conversation), laid out in at most 100 columns. <localleader>o or
-:Purr overview switches between it and the review. In it, <CR> on a section, a finding, a
-flow step or a comment opens it in the review's code window; q and
-<localleader>o go back; R refreshes. :Purr close closes its tab.
+:Purr overview opens and closes it. In it, <CR> on a section, a finding, a
+flow step or a comment closes the float and opens it in the review's code
+window; q and <localleader>o close it; R refreshes. It also closes when the
+cursor leaves it.
 
                                                                  *purr-github*
 A PR's review threads on GitHub show next to your comments, read-only. purr
 fetches them and the conversation with one `gh api graphql` call when the PR
 opens and on :Purr refresh, in the background, and keeps the last copy in
 `.purr/pr-<n>/github.json`. An open thread is a box on its line (author,
-replies, first comment), a resolved one a dim line; <CR> on it shows the
-whole thread in a float, where o opens it on GitHub. Outdated threads (their
-code changed since) are listed in the panel and the overview only. Reply and
-resolve on GitHub. `github = false` in setup() turns this off.
+replies, first comment), a resolved one a dim line; <localleader>h collapses
+it like any box, and <CR> on it shows the whole thread in a float, where o
+opens it on GitHub. Outdated threads (their code changed since) are listed in
+the panel and the overview only. Reply and resolve on GitHub. `github = false` in setup() turns this off.
 
 ==============================================================================
 4. Commands                                                   *purr-commands*
@@ -212,7 +243,7 @@ resolve on GitHub. `github = false` in setup() turns this off.
     `claude -p` per thread, `--resume` after.
 :Purr chat       Show / hide the chat in the panel.
 :Purr threads    The chats in the quickfix list.
-:Purr overview   The overview in its own tab, or back to the review.
+:Purr overview   The overview in a float, or close it.
 :Purr panel [files|comments|chat]   Show that view, or show / hide the panel.
 :Purr collapse[!]                                             *:Purr-collapse*
     Collapse the comment, finding and guide section boxes on the line to one
@@ -221,20 +252,14 @@ resolve on GitHub. `github = false` in setup() turns this off.
 :Purr comments   The open comments in the quickfix list.
 :Purr submit     Post the review to GitHub (PR targets): edit the body,
                 <Tab> cycles Approve / Comment / Request changes.
-:Purr prs        Pick a PR with `gh pr list`: those that wait for your review
-                (`review-requested:@me`) first, then your own (`--author @me`),
-                one row each with its author, age and, when you have a review of
-                it, its open comments. Opens the chosen one like `:Purr <n>`.
-                A PR opened without a guide offers to write one (`guide` in
-                |purr-setup|).
+:Purr home, :Purr reviews, :Purr prs
+                The dashboard (|purr-dashboard|).
 :Purr guide [model]                                           *:Purr-guide*
     Write the guide of the open review in the background (|purr-guide|).
 :Purr refresh    Re-diff, reload the guide and review.json.
-:Purr reviews    Pick a review in `.purr/` (title, open comments, merged or
-                closed, worktree) and open it. :Purr reviews! removes the
-                one you pick instead: its worktree, comments and chats,
-                after a confirm.
 :Purr clean      Delete `.purr/<key>/` (and its worktree) after a confirm.
+                The confirms here and in the dashboard say when unsaved
+                buffers or uncommitted edits in the worktree would be lost.
 :Purr close      End the session: overlays and keys off, panel and the
                 side-by-side window closed; a worktree review's tab closed.
 
@@ -256,7 +281,10 @@ agent to read. The CLI (`bin/purr`, put it on PATH) runs in the checkout:
   purr reply <id> <note> [--target t]     answer a comment, leaving it open
   purr resolve <id> [note] [--target t]   resolve a comment with a note
   purr dir [target]                 print .purr/<key>
-  purr clean [target]               remove .purr/<key> and its worktree
+  purr clean [target] [--force]     remove .purr/<key> and its worktree;
+                                    refuses (exit 1) when uncommitted edits
+                                    in the worktree would be lost, unless
+                                    --force
   purr open [target]                run `nvim -c "Purr [target]"`: a review
                                     from the shell (`--print` shows it)
 
@@ -296,8 +324,7 @@ and the panel and boxes redraw where you are. An existing guide is replaced
 only after a confirm. :Purr guide while one runs shows the progress window;
 when it already shows, it offers to stop the guide. :Purr close stops it.
 `require("purr.guidegen").status()` returns the progress text (nil when no
-guide runs) for your own statusline, e.g. in the overview tab, which has no
-panel. A PR opened without a guide offers one item per model (opus, sonnet,
+guide runs) for your own statusline. A PR opened without a guide offers one item per model (opus, sonnet,
 haiku), `guide_model` first. The instructions are `skills/purr-guide/guide.md`, shared
 with the `purr-guide` skill.
 

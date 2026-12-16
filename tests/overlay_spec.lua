@@ -18,20 +18,6 @@ describe("pure", function()
     local tail = { hunks = { { base = { start = 1, count = 2 }, head = { start = 1, count = 1 }, lines = { " a", "-b" } } } }
     assert.equal({ 0, false }, { ov.marks(tail, "head", 1).blocks[1].row, ov.marks(tail, "head", 1).blocks[1].above })
   end)
-  it("tint_spec mixes the theme's own colours into Normal, stronger for words and numbers", function()
-    local c = { normal = 0x000000, add = 0x00ff00, del = 0xff0000, change = 0xffff00, termguicolors = true }
-    local t = ov.tint_spec(c)
-    assert.equal(ov.blend(0x00ff00, 0, 0.18), t.PurrAdded)
-    assert.truthy(t.PurrAddedText > t.PurrAdded and t.PurrAddedNr > t.PurrAdded, "words and numbers are stronger")
-    assert.equal(ov.blend(0xff0000, 0, 0.18), t.PurrRemoved)
-    assert.truthy(t.PurrChanged and t.PurrChangedNr and t.PurrRemovedNr)
-    -- a faint DiffAdd-like colour still gives a tint from the same strength: it is the colour that matters
-    assert.equal(ov.blend(0x1a2b1a, 0x0d1117, 0.18), ov.tint_spec({ normal = 0x0d1117, add = 0x1a2b1a, termguicolors = true }).PurrAdded)
-    -- a theme without a change colour leaves those groups to link to DiffChange
-    local p = ov.tint_spec({ normal = 0, add = 0x00ff00, del = 0xff0000, termguicolors = true })
-    assert.equal({ nil, nil }, { p.PurrChanged, p.PurrChangedNr })
-    assert.equal({}, ov.tint_spec({ normal = 0, add = 0x00ff00, termguicolors = false }))
-  end)
   it("changes: runs of removed and added lines; change_lines and change_marks from them", function()
     assert.equal({ { base = 2, head = 2, removed = 1, added = 1 }, { base = 4, head = 4, removed = 2, added = 0 },
       { base = 7, head = 5, removed = 0, added = 1 } }, ov.changes(f))
@@ -250,7 +236,7 @@ describe("real files", function()
     vim.cmd("Purr viewed")
     assert.truthy(review().viewed["app/handlers/notebooks.py"])
     assert.equal("app/legacy_acl.py", vim.b.purr_file)
-    assert.contains(panel_lines(), "    ✓ M notebooks.py 3")
+    assert.contains(panel_lines(), "    ✓ M notebooks.py ●3")
   end)
 end)
 
@@ -275,6 +261,27 @@ describe("the panel", function()
     assert.equal("files", panel.state.view)
   end)
 
+  it("names the views on its winbar, the shown one highlighted; the statusline is blank without a guide", function()
+    local function bar()
+      local w = panel.win()
+      local r = vim.api.nvim_eval_statusline(vim.wo[w].winbar, { winid = w, use_winbar = true, highlights = true })
+      local active = {}
+      for k, h in ipairs(r.highlights) do
+        if h.group == "PurrPanelTabActive" then
+          local stop = r.highlights[k + 1] and r.highlights[k + 1].start or #r.str
+          table.insert(active, vim.trim(r.str:sub(h.start + 1, stop)))
+        end
+      end
+      return { r.str, active[1] }
+    end
+    for _, v in ipairs({ "files", "comments", "chat" }) do
+      panel.show(v)
+      assert.equal({ " files   comments   chat ", v }, bar(), v)
+    end
+    panel.show("files")
+    assert.equal("", panel.statusline())
+  end)
+
   it("<CR> on a file opens it in the code window, not the panel or the explorer", function()
     local w = panel.win()
     vim.api.nvim_set_current_win(w)
@@ -297,29 +304,48 @@ describe("the panel", function()
     vim.cmd("Purr panel files")
   end)
 
-  it("<localleader>o shows the overview in its own tab and goes back", function()
+  it("<localleader>o shows the overview in a float over the review and closes it", function()
     local overview = require("purr.overview")
     local tab, buf = vim.api.nvim_get_current_tabpage(), vim.api.nvim_get_current_buf()
     vim.api.nvim_set_current_win(code)
     vim.api.nvim_feedkeys(vim.keycode("<localleader>o"), "mx", false)
-    assert.truthy(overview.shown())
-    assert.equal({ 1, panel.state.pst.overview.buf }, { #vim.api.nvim_tabpage_list_wins(0), vim.api.nvim_get_current_buf() })
+    assert.truthy(overview.is_open())
+    local w = vim.api.nvim_get_current_win()
+    local cfg = vim.api.nvim_win_get_config(w)
+    assert.equal({ "editor", tab, panel.state.pst.overview.buf }, { cfg.relative, vim.api.nvim_get_current_tabpage(), vim.api.nvim_get_current_buf() })
+    assert.equal({ 1, true }, { #vim.api.nvim_list_tabpages(), cfg.width <= overview.max_width + 2 })
+    assert.truthy(cfg.width <= math.floor(vim.o.columns * 0.8) and cfg.height <= math.floor(vim.o.lines * 0.8))
     assert.equal("branch feature/notebook-members vs main", vim.api.nvim_get_current_line())
     -- its highlight groups are defined, so headings and the diagram have colour
     for _, g in ipairs({ "PurrOverviewTitle", "PurrOverviewSection", "PurrOverviewDiagram" }) do
       assert.truthy(next(vim.api.nvim_get_hl(0, { name = g })), g)
     end
     vim.api.nvim_feedkeys(vim.keycode("<localleader>o"), "mx", false)
-    assert.equal({ tab, code }, { vim.api.nvim_get_current_tabpage(), vim.api.nvim_get_current_win() })
+    assert.equal({ false, code }, { overview.is_open(), vim.api.nvim_get_current_win() })
     vim.cmd("Purr overview")
     vim.api.nvim_feedkeys("q", "mx", false)
-    assert.equal(tab, vim.api.nvim_get_current_tabpage())
-    -- from the overview, :Purr next opens the code in the review's tab
+    assert.equal({ false, code }, { overview.is_open(), vim.api.nvim_get_current_win() })
+    -- the editor resized: the float stays centred and within it
     vim.cmd("Purr overview")
+    w = vim.api.nvim_get_current_win()
+    local cols = vim.o.columns
+    vim.o.columns = 60
+    vim.api.nvim_exec_autocmds("VimResized", {})
+    assert.equal(48, vim.api.nvim_win_get_width(w))
+    vim.o.columns = cols
+    vim.api.nvim_exec_autocmds("VimResized", {})
+    -- :Purr panel from the overview closes it and leaves the panel shown
+    vim.cmd("Purr panel")
+    assert.equal({ false, true }, { overview.is_open(), panel.win() ~= nil })
+    vim.cmd("Purr overview")
+    w = vim.api.nvim_get_current_win()
+    -- from the overview, :Purr next opens the code in the review, and the float goes when the cursor leaves it
     vim.cmd("Purr next")
+    assert.truthy(vim.wait(500, function() return not overview.is_open() end), "the float closed")
     assert.equal(tab, vim.api.nvim_get_current_tabpage())
+    assert.falsy(vim.api.nvim_win_is_valid(w))
     vim.cmd("Purr prev")
-    assert.equal(2, #vim.api.nvim_list_tabpages(), "one overview tab, reused")
+    assert.equal(1, #vim.api.nvim_list_tabpages())
     assert.truthy(buf)
   end)
 
@@ -465,10 +491,13 @@ describe("with the demo guide", function()
 
   it("the overview wraps the summary to its window, and rewraps on resize", function()
     vim.cmd("Purr overview")
-    vim.cmd("vsplit | enew") -- headless windows are 80 columns: narrow the overview's by hand
-    vim.cmd("wincmd p")
     local w = vim.api.nvim_get_current_win()
-    vim.api.nvim_win_set_width(w, 40)
+    local function width(n)
+      local cfg = vim.api.nvim_win_get_config(w)
+      cfg.width = n
+      vim.api.nvim_win_set_config(w, cfg)
+    end
+    width(40) -- headless windows are 80 columns: narrow the overview's by hand
     require("purr.overview").resized({ w })
     local function text_width() return vim.api.nvim_win_get_width(w) - vim.fn.getwininfo(w)[1].textoff end
     local function summary()
@@ -488,12 +517,12 @@ describe("with the demo guide", function()
       return #s
     end
     local narrow = fits()
-    vim.api.nvim_win_set_width(w, 70)
+    width(70)
     require("purr.overview").resized({ w }) -- headless: no redraw fires WinResized
     local wide = fits()
     assert.truthy(wide < narrow, ("%d < %d"):format(wide, narrow))
-    vim.cmd("only")
     vim.cmd("Purr overview")
+    assert.falsy(require("purr.overview").is_open())
   end)
 end)
 
@@ -517,7 +546,7 @@ describe(":Purr close", function()
     local b = buf()
     vim.cmd("Purr close")
     assert.equal({ 0, false, nil, nil }, { #marks(b), has_key(b, "next hunk"), panel.win(), purr.session })
-    assert.equal(1, #vim.api.nvim_list_tabpages(), "the overview's tab closed")
+    assert.equal(1, #vim.api.nvim_list_tabpages(), "no tab page left behind")
     assert.equal("next def", rhs(), "the mapping purr covered last")
   end)
 end)

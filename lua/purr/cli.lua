@@ -17,7 +17,8 @@ usage: purr context [target] [--json]   the target, the guide and comments, the 
        purr reply <id> <note> [--target t]    answer a comment, leaving it open
        purr resolve <id> [note] [--target t]  mark a comment resolved with a note
        purr dir [target]                 print .purr/<key> (creates nothing)
-       purr clean [target]               remove .purr/<key>
+       purr clean [target] [--force]     remove .purr/<key> and its worktree; refuses (exit 1) when
+                                         uncommitted edits in the worktree would be lost, unless --force
        purr open [target]                open Neovim with that review (the plugin must be installed)
 
 [target] is what :Purr takes: nothing (uncommitted changes, or the current
@@ -244,8 +245,11 @@ function commands.dir(args)
 end
 
 function commands.clean(args)
-  local top, key = locate(args)
+  local words, opt = flags(args, { "--force" })
+  local top, key = locate(words)
   local d = store.dir(top, key)
+  local warn = store.risk_text(store.risks(top, key))
+  if warn and not opt["--force"] then die(("%s: %s; purr clean --force to remove it anyway"):format(d, warn)) end
   out((store.clean(top, key) and "removed " or "nothing at ") .. d)
 end
 

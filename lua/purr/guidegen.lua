@@ -3,6 +3,7 @@
 -- .purr/<key>/diff.patch, so it needs no shell, git or gh. The answer goes through the same validation as any
 -- other guide producer's (guide.check) before it is written.
 local store = require("purr.store")
+local util = require("purr.util")
 
 local M = {}
 
@@ -104,7 +105,7 @@ function M.counts(g)
   local required = 0
   for _, f in ipairs(g.findings or {}) do if f.severity == "required" then required = required + 1 end end
   local n = #(g.sections or {})
-  return ("%d section%s, %d required finding%s"):format(n, n == 1 and "" or "s", required, required == 1 and "" or "s")
+  return util.plural(n, "section") .. ", " .. util.plural(required, "required finding")
 end
 
 --- The first sentence (at most the first line) of a guide summary, for a notification.
@@ -204,9 +205,9 @@ local function judge(r, answer)
   end
   if g then return land(r, require("purr.guide").encode(g), g) end
   if r.attempt == 1 and r.session_id then
-    M.log(r, ("%d error%s, asking for a fix: %s"):format(#res.errors, #res.errors == 1 and "" or "s", res.errors[1]))
-    notify(("guide: the answer has %d error%s, asking for a fix: %s"):format(#res.errors,
-      #res.errors == 1 and "" or "s", res.errors[1]), vim.log.levels.WARN)
+    local errors = util.plural(#res.errors, "error")
+    M.log(r, ("%s, asking for a fix: %s"):format(errors, res.errors[1]))
+    notify(("guide: the answer has %s, asking for a fix: %s"):format(errors, res.errors[1]), vim.log.levels.WARN)
     return M.attempt(r, M.retry_prompt(res.errors))
   end
   write(M.path(s, "guide.rejected.json"), text or answer or "")

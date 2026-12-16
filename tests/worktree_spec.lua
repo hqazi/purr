@@ -30,7 +30,7 @@ purr.notify = function() end
 vim.cmd("runtime plugin/purr.lua")
 vim.cmd("Purr close")
 local config = purr.config
-purr.setup({ claude = stub, panel_width = 30 })
+purr.setup({ claude = stub, panel_width = 30, guide = false })
 vim.cmd("silent! tabonly | silent! only | enew")
 local cwd = vim.fn.getcwd()
 
@@ -77,54 +77,23 @@ describe("a branch that isn't checked out", function()
   end)
 end)
 
-describe(":Purr reviews", function()
-  local select, confirm = vim.ui.select, vim.fn.confirm
-  local picks, shown = {}, {}
-  vim.ui.select = function(items, opts, cb)
-    table.insert(shown, vim.tbl_map(opts.format_item or tostring, items))
-    local want = table.remove(picks, 1)
-    for i, item in ipairs(items) do
-      if (opts.format_item or tostring)(item) == want then return cb(item, i) end
-    end
-    cb(nil)
+describe("purr clean", function()
+  local function clean(...)
+    return vim.system({ root .. "/bin/purr", "clean", feature, ... }, { cwd = dir, text = true }):wait()
   end
-  local confirmed = {}
-  local answer = 1
-  vim.fn.confirm = function(msg) table.insert(confirmed, msg); return answer end
-  vim.cmd("Purr close")
-  local feature_label = feature .. " · 0 open comments · worktree"
 
-  it("lists the reviews and opens the chosen one in its worktree, in one step", function()
-    shown, picks = {}, { feature_label }
-    vim.cmd("Purr reviews")
-    assert.equal({ { feature_label } }, shown)
-    assert.equal({ key, wt }, { purr.session.target.key, purr.session.top })
-    assert.equal(wt, vim.fn.getcwd(-1, 0))
-  end)
-
-  it("reviews! keeps the review when the confirm says no", function()
-    answer, confirmed = 2, {}
-    picks = { feature_label }
-    vim.cmd("Purr reviews!")
-    answer = 1
-    assert.matches("^Remove the review " .. vim.pesc(key), confirmed[1])
-    assert.equal(key, purr.session.target.key)
-    assert.equal(1, vim.fn.isdirectory(dir .. "/.purr/" .. key))
-  end)
-
-  it("reviews! removes the open review: closed, worktree, buffers and state gone", function()
-    picks = { feature_label }
-    vim.cmd("Purr reviews!")
-    assert.equal(nil, purr.session)
-    assert.equal(1, #vim.api.nvim_list_tabpages())
+  it("refuses to drop uncommitted edits in the worktree without --force", function()
+    vim.cmd("Purr " .. feature)
+    vim.cmd("Purr close")
+    vim.fn.writefile({ "edited" }, wt .. "/EDITED.md")
+    local res = clean()
+    assert.equal(1, res.code)
+    assert.matches("uncommitted edits in the worktree will be lost", res.stderr)
+    assert.equal(1, vim.fn.filereadable(wt .. "/EDITED.md"))
+    res = clean("--force")
+    assert.equal(0, res.code, res.stderr)
     assert.equal(0, vim.fn.isdirectory(dir .. "/.purr/" .. key))
-    assert.falsy(vim.fn.system({ "git", "-C", dir, "worktree", "list" }):find(key, 1, true))
-    for _, b in ipairs(vim.api.nvim_list_bufs()) do
-      assert.falsy(vim.api.nvim_buf_get_name(b):find(wt, 1, true), vim.api.nvim_buf_get_name(b))
-    end
   end)
-
-  vim.ui.select, vim.fn.confirm = select, confirm
 end)
 
 describe("a PR that isn't checked out", function()
@@ -140,11 +109,14 @@ describe("a PR that isn't checked out", function()
   vim.env.PATH = bin .. ":" .. path
   vim.fn.system({ "git", "-C", dir, "remote", "add", "origin", dir })
 
-  it("opens the overview over the worktree tab; :Purr close closes both", function()
+  it("opens the overview in a float over the worktree tab; :Purr close closes both", function()
+    purr.close()
     vim.cmd("Purr 12")
+    vim.wait(5000, function() return purr.session ~= nil end)
     local pwt = dir .. "/.purr/pr-12/wt"
     assert.equal(pwt, purr.session.top)
-    assert.equal(3, #vim.api.nvim_list_tabpages())
+    assert.equal(2, #vim.api.nvim_list_tabpages())
+    assert.truthy(require("purr.overview").is_open())
     assert.equal(pwt, vim.fn.getcwd(-1, 0))
     vim.cmd("Purr close")
     assert.equal(1, #vim.api.nvim_list_tabpages())

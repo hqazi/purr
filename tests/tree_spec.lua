@@ -19,6 +19,9 @@ end
 vim.cmd("runtime plugin/purr.lua")
 local notify = purr.notify
 purr.notify = function() end
+-- no guide offer: waiting for a PR's session would run its prompt
+local guide = purr.config.guide
+purr.config.guide = false
 
 local function open(args)
   local cwd = vim.fn.getcwd()
@@ -28,6 +31,8 @@ local function open(args)
   vim.cmd("enew")
   vim.cmd("Purr " .. (args or ""))
   vim.fn.chdir(cwd)
+  -- a PR's gh pr view runs in the background
+  vim.wait(5000, function() return purr.session ~= nil end)
   return panel.state.pst
 end
 local function keys(k) vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(k, true, false, true), "mx", false) end
@@ -51,9 +56,11 @@ describe("tree.build", function()
   entries[3].viewed = "viewed"
   it("lays out directories, squashes single-child chains and counts", function()
     local t = tree.build(entries, { counts = { ["app/x.py"] = 2 } })
-    assert.equal({ "Overview", "  M README.md", "▾ app/", "  ▾ generated/", "      A types.py", "  ✓ M x.py 2",
+    assert.equal({ "Overview", "  M README.md", "▾ app/", "  ▾ generated/", "      A types.py", "  ✓ M x.py ●2",
       "▾ lib/deep/", "    D one.py" }, t.lines)
     assert.equal({ 2, 5, 6, 8 }, t.file_line)
+    local count = vim.tbl_filter(function(h) return h[4] == "PurrTreeCount" end, t.hls)
+    assert.equal({ { 5, #"  ✓ M x.py ", #"  ✓ M x.py ●2", "PurrTreeCount" } }, count, "●2 highlighted as a whole")
   end)
   it("collapses a directory to its count", function()
     local t = tree.build(entries, { collapsed = { app = true } })
@@ -172,9 +179,10 @@ describe("PR target with a stub gh", function()
   git("remote", "add", "origin", dir)
   local pst = open("12")
 
-  it("opens on the overview, in its own tab, with the description", function()
-    assert.truthy(require("purr.overview").shown())
-    assert.equal({ pst.overview.buf, 2 }, { vim.api.nvim_get_current_buf(), #vim.api.nvim_list_tabpages() })
+  it("opens on the overview, in a float over the review, with the description", function()
+    assert.truthy(require("purr.overview").is_open())
+    assert.equal({ pst.overview.buf, "editor", 1 },
+      { vim.api.nvim_get_current_buf(), vim.api.nvim_win_get_config(0).relative, #vim.api.nvim_list_tabpages() })
     assert.equal("files", panel.state.view)
     assert.equal({ "PR #12 · Authorise reads by membership", "https://github.com/demo/notebooks/pull/12", "",
       "DESCRIPTION", "  Adds **members**.", "", "  - reads check `notebook_members`", "  - drops the legacy ACL", "",
@@ -208,3 +216,4 @@ end)
 
 vim.fn.delete(dir, "rf")
 purr.notify = notify
+purr.config.guide = guide

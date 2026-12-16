@@ -45,8 +45,8 @@ hard to find. The current design turns that around: the user reviews on
 their own in the checkout they have open, and AI is an optional guide that
 any tool can write. A target that isn't checked out does get a worktree
 again, but purr makes it on `:Purr`, keeps it next to the review's files in
-`.purr/<key>/wt`, lists it in `:Purr reviews` and removes it with the
-review.
+`.purr/<key>/wt`, lists it in the dashboard (`:Purr home`) and removes it
+with the review.
 
 A diff tab (one generated buffer with every file, a file tree, unified or
 side-by-side layout, treesitter colours) survived from `prr` next to the
@@ -59,20 +59,30 @@ its side-by-side layout moved into the real files.
 ```
 bin/purr                 bash CLI → nvim -l lua/purr/cli.lua
 plugin/purr.lua          :Purr command and completion
-lua/purr/init.lua        setup(), defaults, session start/close, :Purr dispatch
+lua/purr/init.lua        setup(), defaults, session start/close, :Purr dispatch (one table, M.commands)
 lua/purr/target.lua      parse targets (pure), resolve base/head, gh pr view
 lua/purr/git.lua         diff parsing (pure) + git calls
 lua/purr/store.lua       .purr paths, exclude entry, target/review/threads I/O, the review list
 lua/purr/guide.lua       guide decode + validate (pure), submit (expand shorthand, merge), review order, sections, steps
 lua/purr/context.lua     `purr context`: the review in a few lines for an agent (pure)
 lua/purr/model.lua       viewed marks: file and section hashes, roll-up (pure)
-lua/purr/hl.lua          colour helpers: blend, tint
-lua/purr/overlay.lua     the review view: overlay, side by side, file keys, ]] / [[ / viewed, highlights
+lua/purr/hl.lua          every Purr* highlight group (hl.setup, one ColorScheme autocmd), colour helpers: blend, tint
+lua/purr/util.lua        small UI helpers: apply_hls, plural, now
+lua/purr/overlay/        the review view (`require("purr.overlay")` re-exports the parts):
+  init.lua               state, start / stop, mark (boxes), code_win, open_file, comments
+  marks.lua              tints, removed blocks, changes, line mapping (pure)
+  split.lua              side by side: the base window, diff mode, padding
+  nav.lua                ]] / [[, guide steps and the section box, viewed
+  keys.lua               the file keys, the g? help, mapping and unmapping
 lua/purr/panel.lua       the Purr panel: files / comments / chat views
 lua/purr/tree.lua        file / section tree for the panel (build is pure)
-lua/purr/overview.lua    the overview, a dashboard in its own tab page
+lua/purr/overview.lua    the overview, a centred float over the review
+lua/purr/dashboard.lua   :Purr home / reviews / prs: the reviews and PRs float (build is pure)
 lua/purr/comments.lua    comment model (pure), boxes, floats, comments.md
-lua/purr/ask.lua         chats: prompt, claude args, stream parser (pure), UI
+lua/purr/ask.lua         chats: what callers require; reads each name from chat/*
+lua/purr/chat/prompt.lua chats, pure: prompt, claude args, stream parser, transcript, decorations
+lua/purr/chat/ui.lua     chats: threads, chat buffer, input, drawing, sending, :Purr threads
+lua/purr/chat/history.lua the chat history in the panel
 lua/purr/guidegen.lua    :Purr guide: prompt and JSON extraction (pure), the background claude run
 lua/purr/submit.lua      GitHub review: payload (pure), submit buffer, gh api
 lua/purr/github.lua      a PR's threads and conversation on GitHub: graphql query, parse (pure), the cache
@@ -83,6 +93,11 @@ skills/                  Claude Code skills (purr-guide, purr-address); purr-gui
 fixtures/                demo repo builder, demo guide, recorded chat stream
 tests/                   run.lua (tiny runner) + *_spec.lua, golden files
 ```
+
+Highlight groups are all defined in `hl.setup()`, with `default` so themes
+and the user win. It runs at session start (`overlay.start`), and a UI that
+can show before one calls `hl.ensure()`; it creates the one `ColorScheme`
+autocmd that defines them again. Add a new group there, not in a module.
 
 Most modules start with a **pure part** (no Neovim UI, so it can be tested
 directly), followed by the UI that uses it. Keep new logic in the pure part
@@ -97,13 +112,17 @@ where you can.
    validates the guide.
    `guide.order` puts `files` into review order, and `guide.sections` maps
    guide sections onto diff hunks. It has no UI; tests call it directly.
+   `:Purr` uses `init.prepare_async`, the same steps with a PR's network
+   part (`target.fetch_pr`: `gh pr view`, a fetch of a missing base or
+   head) in the background; `target.resolve_pr` does the rest. The CLI and
+   `:Purr refresh` stay synchronous.
 2. `load` (in `init.lua`) adds `review` (from `review.json`),
    the viewed model, `from_disk` (whether head-side lines are the files on
    disk, i.e. the working tree or the checked-out commit) and the chat
    threads. The result is `require("purr").session`.
 3. `overlay.start` attaches to every buffer of a changed file
    (`BufWinEnter`/`BufReadPost`) and opens the first file or guide step.
-   `panel` opens on the right; for a PR, the overview's tab on top.
+   `panel` opens on the right; for a PR, the overview's float on top.
 4. Any change (a comment, a viewed mark, a dismissed finding) goes through
    `review.json`: re-read it, change it, write it, then
    `init.review_changed(review)` redraws the overlay and the panel. Re-reading first keeps
@@ -111,7 +130,7 @@ where you can.
 5. For a PR, `load` takes the last copy of its GitHub threads
    (`github.json`) and `init.fetch_github` fetches new ones in the
    background (on open and `:Purr refresh`), redrawing when they land. The
-   overlay boxes threads like comments (`overlay.place_comments`, kind `"g"`);
+   overlay boxes threads like comments (`place_comments` in `overlay/init.lua`, kind `"github"`);
    outdated ones are only listed.
 6. `init.watch` watches `.purr/<key>/` (`vim.uv` fs events) while the
    session is open. When `guide.json` or `review.json` changes and the new
@@ -125,7 +144,7 @@ Marking a section viewed rolls up: a file is viewed when every section
 covering it is (`model.mark_section`).
 
 **Review order.** `guide.order` produces the file order and
-`guide.steps(sections)` the section-hunk order; `overlay.step` walks
+`guide.steps(sections)` the section-hunk order; `overlay.step_hunk` (`overlay/nav.lua`) walks
 whichever applies.
 
 ## Worktrees
@@ -143,13 +162,13 @@ review in the main checkout. `store.home(top)` maps a worktree back to its
 `init.open` gives a worktree review a tab page with `:tcd` to the worktree
 (`session.tab`); `:Purr close` closes it. The chat runs in the worktree with
 `--add-dir` on `.purr/<key>/` for the diff. `store.clean` (`:Purr clean`,
-`:Purr reviews!`, `purr clean`) runs `git worktree remove --force`
+the dashboard's `dd` and `D`, `purr clean`) runs `git worktree remove --force`
 and `prune` before deleting the directory. A PR head that isn't local is
 fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
 
 ## Real files
 
-- `overlay.marks(f, side, n)` (pure) computes the tinted lines and the
+- `overlay.marks(f, side, n)` (pure, `overlay/marks.lua`) computes the tinted lines and the
   removed blocks. A removed run shows as virtual lines above its
   replacement, or below the preceding line for a pure deletion. Tints are
   `line_hl_group` at priority 10, under everything else.
@@ -196,18 +215,38 @@ every row below is shifted by `layout.offset`; `▸` marks the current file or
 section and `panel.follow` redraws the tree when it changes. `comments` is `comments.file_list` (pure) for the current file;
 `panel.follow` redraws it when the current file changes.
 
-The overview is a dashboard, so it gets a tab page of its own rather than
-the narrow panel. The panel still owns its buffer and redraws it with the
-other views; `overview.lua` keeps `{ tab, review_tab }` and switches
-between them. Anything that opens code (`overlay.code_win`, `panel.show`)
-calls `overview.leave()` first, so it always lands in the review's tab.
-Prose wraps to the window, at most `overview.max_width` columns.
+The overview is a dashboard, so it gets a large float rather than the
+narrow panel: centred, about 80% of the editor like the dashboard, at most
+`overview.max_width` text columns wide. The panel still owns its buffer and
+redraws it with the other views; `overview.lua` keeps `{ win, prev }` (the
+float and the window it was opened from). The float closes on `q`, the
+overview key, before `<CR>` jumps, and whenever the cursor leaves it
+(`WinLeave`, scheduled), so code never opens under it. Prose wraps to the
+window, at most `overview.max_width` columns.
+
+## The dashboard
+
+`:Purr home` (and `:Purr reviews`, `:Purr prs` for a tab) is one centred
+float, like `:Mason`: about 80% of the editor, at most 120 columns,
+resized on `VimResized`. `dashboard.build(data, opts)` is pure: it turns
+the gathered data (`here`, `reviews`, `prs`, the open session's key) into
+lines, highlights and `rows`, the line → row map `<CR>`, `dd` and the
+other keys act on. Opening gathers synchronously and cheaply: "Here" is
+`git status` and `git diff --name-only` in the checkout, and each review
+row `store.reviews` plus one `git diff --name-only` (the total that
+`review.json`'s viewed marks are counted against) and `store.risks`. The
+PR list is `target.pr_list_async`, started on open and on `r`, with a
+spinner (a `vim.uv` timer) until it lands; an answer for a closed or
+refreshed dashboard is dropped. `<CR>` closes the float and calls
+`init.open` with the row's words in the checkout that holds `.purr/`.
+Removing the open review closes its tab page, and with it a float opened
+there; the dashboard then opens again.
 
 ## Side by side
 
 `layout = "side_by_side"` (or `:Purr layout`) keeps the real file as the
 code window and adds a window on its left with the base version (a
-`git show` buffer). `overlay.sync_split(win)` runs on every `BufWinEnter`
+`git show` buffer). `overlay.sync_split(win)` (`overlay/split.lua`) runs on every `BufWinEnter`
 in an eligible window: a modified or renamed file's head opens or updates
 the base window, anything else (an added or removed file, a file outside
 the review, the overlay off) closes it. `state.syncing` guards against the
@@ -232,7 +271,13 @@ the review, the overlay off) closes it. `state.syncing` guards against the
 
 ## Chats
 
-`ask.lua` builds a short first prompt (guide summary and findings, the
+The chat code is in `lua/purr/chat/`: `prompt.lua` (pure), `ui.lua` and
+`history.lua`. The rest of purr requires `purr.ask`, a module with no code
+of its own: its `__index` reads each name from `ui`, `history` then
+`prompt`, so `ask.shown`, `ask.runs` and `ask.hist` read the state as it is
+now. Below, `ask.x` names that module's `x` wherever it lives.
+
+purr builds a short first prompt (guide summary and findings, the
 files changed, the selected lines and the diff hunks on them), runs `claude -p` with
 `--output-format stream-json`, parses the stream as it arrives and renders
 it into the panel's chat buffer. Follow-ups use `--resume <session id>`. The session has no shell, so
@@ -260,7 +305,8 @@ no blank lines between turns. It is never modifiable by the user
 finished answer's tool calls are folded into one line
 (`ask.tools_summary`, from the tool names saved on the answer as `tools`);
 a running answer shows them one by one. Everything else is drawn: the
-thread's title on the chat window's winbar, and extmarks from
+thread's title on the panel's winbar after the views (`panel.winbar`
+asks `ask.title`, cut to the window's width), and extmarks from
 `ask.decorations` (pure) and `decorate`: the anchored code as virtual
 lines above the first turn, under the empty first line (virtual lines
 *above* a buffer's first line only show once you scroll past it, and
@@ -270,7 +316,7 @@ cursor moved, so every block of virtual lines sits above a header), header
 labels overlaid on the `##` lines with a blank virtual line above each
 turn, the
 questions' rows tinted (`PurrChatYouBg`, `PurrChatYou` mixed into `Normal`
-with `overlay.tint`), the usage at the end of each answer's header, and,
+with `hl.tint`), the usage at the end of each answer's header, and,
 in its own namespace, the status line (spinner, last tool) of a running
 answer. The chat window sets `conceallevel=2` and the buffer
 starts treesitter markdown, so `code` and emphasis lose their markup and
@@ -343,7 +389,7 @@ Ideas that fit the design but aren't built yet:
   comments in place while an agent edits. Small to medium.
 - **Commit ranges** (`:Purr a..b`) and stepping commit by commit. Small.
 - **Other chat CLIs.** The chat runs `claude`; another agent CLI needs its
-  own args and stream parser in `ask.lua`. Medium.
+  own args and stream parser in `chat/prompt.lua`. Medium.
 - **Word diff inline.** Side by side gets changed words from diff mode;
   inline could mark them on an added line that replaces a removed one.
   Small.

@@ -1,6 +1,6 @@
 -- The Purr panel: one vertical split right of the real-file layout showing one view at a time — `files` (the review list,
 -- tree.lua), `comments` (the current file's comments and findings) or `chat` (ask.lua). <Tab> cycles, q hides.
--- It also owns the overview's buffer, which overview.lua shows in a tab of its own.
+-- It also owns the overview's buffer, which overview.lua shows in a float.
 local M = {}
 
 M.views = { "files", "comments", "chat" }
@@ -10,18 +10,10 @@ M.views = { "files", "comments", "chat" }
 M.state = nil
 
 local ns = vim.api.nvim_create_namespace("purr.panel")
+local util = require("purr.util")
 
 local function purr() return require("purr") end
 local function ov() return require("purr.overlay") end
-
-local function set_hl()
-  vim.api.nvim_set_hl(0, "PurrPanelNormal", { link = "NormalFloat", default = true })
-  vim.api.nvim_set_hl(0, "PurrPanelCurrent", { link = "Visual", default = true })
-  vim.api.nvim_set_hl(0, "PurrPanelTab", { link = "StatusLineNC", default = true })
-  vim.api.nvim_set_hl(0, "PurrPanelTabActive", { link = "TabLineSel", default = true })
-  vim.api.nvim_set_hl(0, "PurrPanelTitle", { link = "Title", default = true })
-  vim.api.nvim_set_hl(0, "PurrPanelDim", { link = "Comment", default = true })
-end
 
 function M.win()
   local p = M.state
@@ -83,18 +75,53 @@ function M.input_win(show)
   return w
 end
 
---- The statusline: the three views, the shown one highlighted, then the
---- progress of a guide being written (:Purr guide), if any.
-function M.statusline()
+--- `s` cut to `room` display cells, ending in "…" when cut ("" when there is no room).
+local function cut(s, room)
+  if vim.fn.strdisplaywidth(s) <= room then return s end
+  if room < 2 then return "" end
+  local n = vim.fn.strchars(s)
+  repeat
+    n = n - 1
+    s = vim.fn.strcharpart(s, 0, n) .. "…"
+  until vim.fn.strdisplaywidth(s) <= room
+  return s
+end
+
+--- The winbar: the three views, the shown one highlighted; in the chat
+--- view the thread's title follows after " · ", cut to the window's width.
+--- `win` defaults to the window being drawn (or the panel).
+function M.winbar(win)
   local p = M.state
-  local out = {}
+  local out, width = {}, 0
   for _, v in ipairs(M.views) do
     table.insert(out, ("%%#%s# %s %%*"):format(p and p.view == v and "PurrPanelTabActive" or "PurrPanelTab", v))
+    width = width + #v + 2
   end
-  local guide = require("purr.guidegen").status()
-  if guide then table.insert(out, ("%%#PurrPanelDim# %s%%*"):format((guide:gsub("%%", "%%%%")))) end
-  return table.concat(out, " ")
+  local bar = table.concat(out, " ")
+  width = width + #M.views - 1
+  local t = p and p.view == "chat" and require("purr.ask").title()
+  if t then
+    win = win or (vim.g.statusline_winid ~= 0 and vim.g.statusline_winid) or M.win()
+    t = cut(t, (win and vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_width(win) or 0) - width - 3)
+    if t ~= "" then bar = bar .. "%#PurrPanelDim# · %#PurrChatTitle#" .. t:gsub("%%", "%%%%") .. "%*" end
+  end
+  return bar
 end
+
+--- The statusline: the progress of a guide being written (:Purr guide), or blank.
+function M.statusline()
+  local guide = require("purr.guidegen").status()
+  if not guide then return "" end
+  return ("%%#PurrPanelDim# %s%%*"):format((guide:gsub("%%", "%%%%")))
+end
+
+--- Redraw the panel's winbar and statusline (not headless: Neovim 0.12
+--- aborts redrawing past column 80 without a UI).
+function M.redraw_bars()
+  if #vim.api.nvim_list_uis() > 0 and M.win() then vim.cmd("redrawstatus!") end
+end
+
+M.WINBAR = "%!v:lua.require'purr.panel'.winbar()"
 
 local win_opts = {
   number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", list = false, spell = false,
@@ -104,7 +131,7 @@ local win_opts = {
   statusline = "%!v:lua.require'purr.panel'.statusline()",
   -- a sidebar next to the code
   winhighlight = "Normal:PurrPanelNormal",
-  winbar = "", -- the chat sets its thread's title here
+  winbar = M.WINBAR, -- the views; in the chat, the thread's title
 }
 
 local function set_win_opts(w, view)
@@ -120,7 +147,7 @@ local function select()
   local l = vim.api.nvim_win_get_cursor(0)[1]
   local r = t and t.rows[l]
   if not r then return end
-  if r.kind == "overview" then return require("purr.overview").show() end
+  if r.kind == "overview" then return require("purr.overview").open() end
   if r.kind == "dir" then
     pst.tree.collapsed[r.dir] = not pst.tree.collapsed[r.dir] or nil
     M.render()
@@ -214,9 +241,7 @@ function M.render()
     vim.bo[cb].modifiable = true
     vim.api.nvim_buf_set_lines(cb, 0, -1, false, lines)
     vim.bo[cb].modifiable = false
-    require("purr.ask").set_hl()
-    vim.api.nvim_buf_clear_namespace(cb, ns, 0, -1)
-    for _, h in ipairs(hls) do vim.api.nvim_buf_set_extmark(cb, ns, h[1], h[2], { end_col = h[3], hl_group = h[4] }) end
+    util.apply_hls(cb, ns, hls)
   end
   M.follow()
 end
@@ -232,7 +257,6 @@ function M.render_comments()
   local w = M.win()
   local width = w and p.view == "comments" and vim.api.nvim_win_get_width(w) - 2 or purr().config.panel_width - 2
   local cm = require("purr.comments")
-  cm.set_hl()
   local lines, hls
   if f then
     local o = cm.file_list(s.review, s.guide and s.guide.findings, f.path, width, s.github and s.github.threads)
@@ -255,10 +279,7 @@ function M.render_comments()
   vim.bo[cv.buf].modifiable = true
   vim.api.nvim_buf_set_lines(cv.buf, 0, -1, false, lines)
   vim.bo[cv.buf].modifiable = false
-  vim.api.nvim_buf_clear_namespace(cv.buf, ns, 0, -1)
-  for _, h in ipairs(hls) do
-    vim.api.nvim_buf_set_extmark(cv.buf, ns, h[1], h[2], { end_col = h[3], hl_group = h[4] })
-  end
+  util.apply_hls(cv.buf, ns, hls)
 end
 
 --- The guide's sections for tree.build ({ sec, viewed }), or nil without sections.
@@ -306,7 +327,6 @@ function M.show(view)
   if not p then return end
   view = view or p.view
   p.view = view
-  require("purr.overview").leave()
   local buf = p.pst[view == "files" and "tree" or view].buf
   local w = M.win()
   if not w then
@@ -322,8 +342,7 @@ function M.show(view)
   M.render()
   -- the input sits under the chat while it shows a thread
   M.input_win(view == "chat" and require("purr.ask").on_show())
-  -- not headless: Neovim 0.12 aborts redrawing past column 80 without a UI
-  if #vim.api.nvim_list_uis() > 0 then vim.cmd("redrawstatus!") end
+  M.redraw_bars()
 end
 
 function M.hide()
@@ -345,21 +364,23 @@ function M.cycle()
 end
 
 --- :Purr panel [view]: with a view, show it (hide if it is already shown);
---- without, show / hide the panel. From the overview, back to the review with it shown.
+--- without, show / hide the panel. With the overview open, close it and show the panel.
 function M.toggle(view)
   local p = M.state
   if not p then return end
   if view and not vim.tbl_contains(M.views, view) then
     return purr().notify("panel views: " .. table.concat(M.views, ", "), vim.log.levels.WARN)
   end
-  -- from the overview's tab the panel isn't in sight: show it
-  if M.win() and (not view or view == p.view) and not require("purr.overview").shown() then return M.hide() end
+  -- the overview's float hides the panel: close it and show the panel
+  local overview = require("purr.overview")
+  if overview.is_open() then overview.close()
+  elseif M.win() and (not view or view == p.view) then return M.hide() end
   M.show(view)
 end
 
 --- Create the panel for session `s` and show `view`.
 function M.open(s, view)
-  set_hl()
+  require("purr.hl").ensure()
   M.close()
   M.state = { view = view, pst = { session = s, model = s.model, review = s.review,
     tree = { collapsed = {}, counts = {} }, comments = {}, overview = {}, chat = {} } }

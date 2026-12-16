@@ -9,65 +9,30 @@ changes, a branch or a PR, with optional AI guides from any agent.**
 
 purr brings GitHub's "Files changed" tab into the checkout you already have
 open. You review in the **real files**, with the diff drawn over them, so
-your LSP, explorer and pickers all keep working. Step through the change in
-review order, mark files viewed, leave inline comments, ask Claude about a
-line, and then post the comments to GitHub or hand them to a coding agent.
-
-AI is optional. Any tool can write a **guide** to a known path: an overview,
-a reading order in sections (ordered by risk, not by file name) and inline
-findings. `:Purr guide` writes one from Neovim with your `claude` CLI, or any
-other tool can. When a guide is there, purr shows it and follows its order.
-When it isn't, purr works the same way.
-
-![Reviewing PR #7: :Purr 7 opens the overview, then the code with the diff over it; stepping through changes, a comment, a question to Claude, marking the section viewed, and the overview again](docs/demo.gif)
-
-<sub>A PR review in LazyVim: `:Purr 7` fetches the PR into a worktree and opens the overview, `<localleader>o` goes into the code, `]]` steps through the changes, `<localleader>c` comments, `<localleader>a` asks Claude, `<localleader>v` marks the section viewed and opens the next one. The PR is the generated demo repo.</sub>
+your LSP, explorer and pickers keep working. AI is optional: any tool can
+write a **guide** (an overview, a reading order and inline findings), and
+purr follows it when it's there.
 
 ## Features
 
-- **Three kinds of target:** uncommitted changes (untracked files included),
-  a local branch, or a GitHub PR (`123`, `#123`, `owner/repo#123` or a URL).
-- **No checkout dance:** a PR or branch that isn't checked out opens in a
-  throwaway worktree, in a tab page of its own; your branch stays put.
-- **Review in the real files:** added lines are tinted, removed lines show
-  as virtual lines, and every buffer of a changed file gets the overlay
-  however you opened it.
-- **Inline or side by side:** one setting (or `:Purr layout`) puts the base
-  version in a window on the left, in Neovim's diff mode, with changed words
-  marked.
-- **Viewed marks** like GitHub's: a file that changes after you viewed it
-  shows as unviewed again.
-- **Inline comments** with types (`issue`, `suggestion`, `question`, `note`,
-  `praise`) on a line, a range, a removed line or a whole file.
-- **Ask Claude** about a line or selection in a side chat. It runs on your
-  own `claude` CLI login, read-only, and starts with a short prompt so it
-  uses few tokens.
-- **Post to GitHub** as one review (Approve, Comment or Request changes),
-  with a check that the PR head hasn't moved.
-- **See the PR's discussion on GitHub:** other reviewers' threads show on
-  their lines next to your comments (resolved ones as one dim line), and
-  the overview lists the open threads and the conversation. Read-only.
-- **Hand off to agents** through a small CLI: `purr context` to learn the
-  review in a few lines, `purr guide` to submit a guide, `purr comments` to
-  read your comments, and `purr resolve` to mark a comment done with a note you see in
-  Neovim.
-- **AI guides from any tool:** `:Purr guide` writes one in the background
-  with your `claude` CLI (read-only, no `gh` or shell to approve); or use a
-  documented `guide.json`, a validator and two ready-made Claude Code skills.
-- **No dependencies:** pure Lua and a small bash CLI. purr never handles
-  credentials.
+- **Uncommitted changes, a branch or a GitHub PR.** A PR or branch that
+  isn't checked out opens in a throwaway worktree, in its own tab page.
+- **The real files**, with added lines tinted and removed lines as virtual
+  lines; or **side by side** with the base version in diff mode.
+- **Viewed marks** and **inline comments** (`issue`, `suggestion`,
+  `question`, `note`, `praise`) on a line, a range, a removed line or a file.
+- **Ask Claude** about a line in a side chat, on your own `claude` CLI login.
+- **Post to GitHub** as one review, and see the PR's own threads on their
+  lines.
+- **Hand off to agents** through a small CLI and two Claude Code skills.
+- **No dependencies:** pure Lua and a bash CLI; purr handles no credentials.
 
-## Requirements
+## Install
 
-- Neovim **0.10+** and git.
-- Optional: [`gh`](https://cli.github.com), logged in, for PR targets and
-  posting reviews.
-- Optional: the [`claude`](https://docs.anthropic.com/en/docs/claude-code)
-  CLI, logged in, for chats and `:Purr guide`.
-
-Run `:checkhealth purr` to see what purr found.
-
-## Installation
+Neovim **0.10+** and git. Optional: [`gh`](https://cli.github.com), logged
+in, for PRs and posting; the
+[`claude`](https://docs.anthropic.com/en/docs/claude-code) CLI, logged in,
+for chats and guides. `:checkhealth purr` shows what purr found.
 
 [lazy.nvim](https://github.com/folke/lazy.nvim):
 
@@ -75,189 +40,122 @@ Run `:checkhealth purr` to see what purr found.
 {
   "hqazi/purr",
   cmd = "Purr",
+  keys = { { "<leader>pr", "<cmd>Purr home<cr>", desc = "purr" } },
+  build = 'mkdir -p ~/.local/bin && ln -sf "$PWD/bin/purr" ~/.local/bin/purr',
   opts = {},
 }
 ```
 
-[vim-plug](https://github.com/junegunn/vim-plug):
-
-```vim
-Plug 'hqazi/purr'
-```
-
-For built-in packages, clone into
-`~/.local/share/nvim/site/pack/plugins/start/purr`.
-
-`setup()` is optional; call it only to change the defaults
-([Configuration](#configuration)).
-
-**CLI for agents (optional).** Put `bin/purr` on your `PATH`, for example
-with lazy.nvim's checkout:
+The `build` step links the CLI for agents (`bin/purr`) into
+`~/.local/bin`; drop it if you don't want the CLI. With
+[vim-plug](https://github.com/junegunn/vim-plug) (`Plug 'hqazi/purr'`), or a
+clone in `~/.local/share/nvim/site/pack/plugins/start/purr`, link it
+yourself:
 
 ```sh
-ln -s ~/.local/share/nvim/lazy/purr/bin/purr ~/.local/bin/purr
+ln -sf /path/to/purr/bin/purr ~/.local/bin/purr
 ```
 
+`setup()` is optional ([Configuration](#configuration)).
+
 ## Quick start
+
+1. `:Purr home` (or `<leader>pr`): pick your changes, a branch or a PR and press `<CR>`.
+2. `]]` / `[[` step through the changes in review order; `<localleader>o` shows the overview.
+3. `<localleader>c` comments, `<localleader>a` asks Claude, `<localleader>v` marks the file viewed.
+4. `:Purr submit` posts the review to a PR, or an agent reads it with `purr comments`.
+5. `:Purr close` ends the session; `g?` lists every key on the way.
+
+![Reviewing PR #7: :Purr 7 opens the overview, then the code with the diff over it; stepping through changes, a comment, a question to Claude, marking the file viewed, which opens the next one, and the overview again](docs/demo.gif)
+
+<sub>A PR review on the generated demo repo: `:Purr 7` opens the overview, `]]` steps through the changes, `<localleader>c` comments, `<localleader>a` asks Claude, `<localleader>v` marks the file viewed and opens the next.</sub>
+
+To try it without touching a real project, build the demo repo:
+`make demo DIR=/tmp/purr-demo`, then `cd /tmp/purr-demo` and run `:Purr`.
+
+## Usage
 
 ```vim
 :Purr                 " uncommitted changes (the current branch on a clean tree)
 :Purr feature/x       " a local branch against the default branch
-:Purr 123             " a PR
-:Purr prs             " pick a PR: the ones waiting for your review, then yours
+:Purr 123             " a PR: 123, #123, owner/repo#123 or a URL
 :Purr --base main     " everything on this branch so far, committed or not
-:Purr reviews         " the reviews you have: pick one to open it again (`:Purr reviews!` removes)
+:Purr home            " the dashboard
 :Purr guide           " with a review open: Claude writes its guide in the background
 ```
 
-`:Purr` opens the first changed file in review order with the overlay on,
-and the **Purr panel** on the right. A PR opens on the **overview** first, a
-dashboard in its own tab page; `<localleader>o` goes back and forth. Then:
+Review state lives in `.purr/<key>/` at the top of the checkout, which purr
+adds to the repo's `info/exclude`. A PR or branch that isn't checked out is
+reviewed in a detached worktree at `.purr/<key>/wt`, in a tab page of its
+own; `:Purr close` keeps it for next time, and `:Purr clean` or `dd` in the
+dashboard removes the review after a confirm that says what would be lost.
+`setup({ worktree = false })` opens such targets read-only instead. See
+`:help purr-worktree`.
 
-1. `]]` / `[[` step through the changes, file after file in review order
-   (with a guide's sections, section hunk after section hunk).
-2. `<localleader>c` comments on the line or the selection; `<localleader>v`
-   marks the file viewed and opens the next unviewed one.
-3. `<localleader>a` asks Claude about the line; the answer streams into the
-   panel.
-4. `:Purr submit` posts the review to a PR, or an agent picks the comments
-   up with `purr comments`.
-5. `:Purr close` ends the session.
+### The dashboard
 
-Review state lives in `.purr/<key>/` at the top of the checkout. purr adds
-`.purr/` to the repo's `info/exclude` file, so it never shows in
-`git status`. `:Purr clean` deletes it.
+`:Purr home` opens a float with two tabs. **Reviews** (`:Purr reviews`)
+lists what `:Purr` would open here, then every review in `.purr/` with its
+progress, open comments, guide and worktree. **Pull requests**
+(`:Purr prs`) lists the PRs waiting for your review, then your own.
+`R` / `P` switch tabs, `<CR>` opens the row, `dd` removes a review, `D`
+removes every review of a merged or closed PR, `r` refreshes and `q` closes.
 
-### PRs and branches that aren't checked out
-
-When the PR or branch you name isn't the commit checked out, purr adds a
-detached git worktree at `.purr/<key>/wt` (fetching the PR head from
-`origin` if it's missing) and opens the review in a new tab page whose
-directory is the worktree. Pickers, `:grep` and your LSP in that tab see the
-reviewed code; your own branch and uncommitted work are untouched. No local
-branch is created.
-
-- `:Purr close` closes the tab and keeps the worktree, so `:Purr 123` later
-  opens straight away. If the PR moved on, the worktree moves to the new
-  head (unless you edited files in it).
-- `:Purr reviews` lists every review in `.purr/` (title, open comments,
-  merged or closed, worktree) and opens the one you pick. `:Purr reviews!`
-  removes it instead, after a confirm: the worktree and the review's
-  comments and chats together.
-- The worktree has only what git tracks: no `node_modules`, build output or
-  `.env`. Install dependencies there if your LSP needs them.
-- Some language servers index ignored directories; if yours picks up the
-  copy under `.purr/`, add `.purr` to its excludes.
-- `setup({ worktree = false })` turns this off: such targets then open as
-  read-only buffers, without LSP.
-
-To try it without touching a real project, build the demo repo:
-`make demo DIR=/tmp/purr-demo`, then `cd /tmp/purr-demo` and run `:Purr`.
+![The dashboard over the editor: the Reviews tab with the branch checked out here, then two reviews, a PR and a branch, each with its progress, open comments and guide](docs/dashboard.png)
 
 ## Reviewing in the real files
 
 ![purr reviewing a branch in LazyVim: the explorer on the left, the real file with a guide section box, an AI finding and a comment, and the Purr panel on the right](docs/screenshot.png)
 
-The layout is your own explorer on the left, the code in the middle and the
-Purr panel on the right. The panel shows one view at a time: `files` (the
-review list, or the guide's sections), `comments` (the current file's
-comments and AI findings, in line order) or `chat`. `<Tab>` cycles the
-views, `q` hides the panel and `<CR>` opens the item under the cursor in the
-code window: a file, or the line of a comment or finding.
+Your explorer stays on the left, the code is in the middle and the **Purr
+panel** is on the right. The panel shows one view at a time, named on its
+winbar: `files` (the review list, or the guide's sections), `comments` (the
+current file's comments and findings) or `chat`. `<Tab>` cycles the views,
+`<CR>` opens the item under the cursor and `q` hides the panel.
 
-The **overview** is a dashboard of the whole review in a tab page of its
-own: the target, the guide's summary, decisions, findings, flows and
-sections, the PR description or commits, your open comments and, for a PR,
-the unresolved threads and the conversation on GitHub.
-`<localleader>o` (or `:Purr overview`) switches between it and the review;
-in the overview `<CR>` opens the item under the cursor in the review and `q`
-goes back.
+The **overview** (`<localleader>o` or `:Purr overview`) is a float over the
+review with the whole picture: the guide's summary, decisions, findings and
+sections, the PR description or commits, your open comments and the PR's
+open threads on GitHub. `<CR>` on an item closes it and goes there.
 
-**GitHub threads.** A PR fetches its review threads and conversation with
-one `gh api graphql` call when it opens and on `:Purr refresh`, in the
-background, and keeps the last copy in `.purr/pr-<n>/github.json`, so the
-next review shows them at once. An open thread is a box on its line
-(`GitHub · @author · 2 replies`, the first comment and each reply's first
-line); a resolved one is one dim line; `<localleader>h` collapses it like
-any box. `<CR>` on it opens the whole thread in a float, and `o` there opens
-it on GitHub. A thread whose code has changed since (outdated) is listed in
-the panel and the overview but not drawn. purr only reads them: reply and
-resolve on GitHub. `setup({ github = false })` turns this off.
+![The overview, a float over the review: the target, the AI summary and diagram, decisions, findings, a flow and the sections in reading order](docs/overview.png)
 
-![The overview: the target, the AI summary and diagram, decisions, findings, a flow, the sections in reading order and your open comments](docs/overview.png)
-
-Keys on changed files, buffer-local while a session is open (they shadow
-your own mappings of the same keys there until `:Purr close`). Most are
-`<localleader>` and a letter (`\` by default, and in LazyVim). `g?` lists them
-all. Many also have a `:Purr` subcommand that works from any window:
+Keys on changed files, buffer-local while a session is open. Most are
+`<localleader>` and a letter (`\` by default); `setup({ prefix = "<leader>r" })`
+moves them all. `g?` lists them.
 
 | Key | Does | Command |
 |---|---|---|
-| `]]` / `[[` | next / previous change, on into the next / previous file (or section hunk) in review order | `:Purr next` / `:Purr prev` |
+| `]]` / `[[` | next / previous change, on into the next / previous file in review order | `:Purr next` / `:Purr prev` |
 | `]n` / `[n` | next / previous comment or finding | |
 | `<localleader>v` | toggle viewed, open the next unviewed | `:Purr viewed` |
-| `<localleader>d` | the diff on / off (off: only changed lines tinted) | `:Purr overlay` |
-| `<localleader>s` | inline ↔ side by side | `:Purr layout [inline\|side_by_side]` |
-| `<localleader>c` / `<localleader>C` | comment on the line or selection / on the file | `:[range]Purr comment[!]` |
-| `<CR>` | on a comment or finding box: open its float | |
-| `<localleader>h` / `<localleader>H` | collapse / expand the box nearest the cursor (comment, finding, guide section) / all boxes | `:Purr collapse[!]` |
+| `<localleader>d` | the diff on / off | `:Purr overlay` |
+| `<localleader>s` | inline ↔ side by side | `:Purr layout` |
+| `<localleader>c` / `<localleader>C` | comment on the line or selection / the file | `:[range]Purr comment[!]` |
+| `<localleader>h` / `<localleader>H` | collapse / expand the nearest box / all boxes | `:Purr collapse[!]` |
 | `<localleader>a` / `<localleader>A` | ask Claude (`A`: the stronger model) | `:[range]Purr ask[!]` |
-| `<localleader>o` | the overview, in its own tab, or back to the review | `:Purr overview` |
-| `<localleader><Tab>` | show / hide the panel | `:Purr panel [files\|comments\|chat]` |
-| `g?` | a float with every purr key (also in the panel); `q` or `<Esc>` closes it | |
+| `<localleader>o` | the overview | `:Purr overview` |
+| `<localleader><Tab>` | show / hide the panel | `:Purr panel` |
+| `g?` | every purr key, in a float | |
 
-The bare `<Tab>` inside the panel and the chat cycles their views; only the
-toggle above is on the prefix.
-
-**Changing the prefix.** All the keys that start with `<localleader>` follow
-one option: `setup({ prefix = "<leader>r" })` makes them `<leader>rv`,
-`<leader>rc` and so on. In `file_keys` a bare key (`viewed = "v"`) goes after
-the prefix, while one that starts with `<`, `]` or `[`, or is longer than one
-key, is used as written, so `viewed = "<localleader>v"` and `next_hunk = "]]"`
-still work. If `\` is out of reach, LazyVim's own way is
-`vim.g.maplocalleader = ","` in `lua/config/options.lua`. With which-key
-installed, the prefix shows up as the group "purr" on changed files.
-
-More commands: `:Purr prs` (pick a PR from `gh pr list`; a PR opened without a guide offers to write one, see `guide`
-under Configuration), `:Purr guide [model]` (write the guide, below), `:Purr chat` (show or hide the chat), `:Purr threads` (chats
-in the quickfix list), `:Purr comments` (open comments in the quickfix list),
-`:Purr submit` (PR targets), `:Purr refresh`, `:Purr reviews` (pick a review
-to open; `:Purr reviews!` to remove one), `:Purr clean` and `:Purr close`.
-
-In the comment float, `<C-t>` cycles the type and `<C-s>` or `:w` saves. In
-the list float (`<CR>` on a box), `e` edits, `d` deletes and `x` resolves.
-On an AI finding, `p` turns it into your own comment and `x` dismisses it.
-The chat is a read-only transcript with an input box under it. Type the
-question in the input and send it with `<CR>` (normal mode) or `<C-s>`
-(insert or normal mode); `<CR>` in insert mode adds a line. The transcript
-follows the answer while its cursor is on the last line; scroll up to read
-and it stays put, `G` picks it up again. In the transcript, `<CR>` on a
-file reference such as `app/authz.py:8` opens that file at that line in the
-code window. In both, `<C-c>` stops a running answer and `H` switches to
-the chat history (every chat in the review, newest last): `<CR>` on one
-opens its lines in the code window and its chat in the panel; `H` goes
-back.
+In the chat, `<C-c>` stops an answer and `H` shows the chat history. More
+commands: `:Purr chat`, `:Purr threads` (chats in the quickfix list),
+`:Purr comments` (open comments in the quickfix list), `:Purr refresh`. The
+floats, the chat and the prefix rules are in `:help purr`.
 
 ![A chat about two selected lines in the Purr panel, next to the file with its AI finding](docs/chat.png)
 
-### Inline or side by side
-
-Inline (the default) draws the diff over the file: added lines tinted,
-removed lines as virtual lines above where they were. With the diff off
-(`<localleader>d`) only the changed lines stay tinted: green where lines
-were added, orange where they replace removed ones, and a red sign where
-lines were removed. Side by side opens a
-modified file's base version, read-only, in a window on the left. Both
-windows use Neovim's diff mode, so they scroll together and changed words
-are marked, and each side shows its own comment boxes, padded to stay
-aligned. Comment in the left window to comment on the base side. Added and
-removed files show in one window, and closing either window goes back to
-one.
-
-Pick it with `setup({ layout = "side_by_side" })`, or switch during a
-session with `<localleader>s` or `:Purr layout`.
+**Side by side.** `setup({ layout = "side_by_side" })`, `<localleader>s` or
+`:Purr layout` opens a modified file's base version, read-only, on the left,
+both windows in Neovim's diff mode with comment boxes on each side
+(`:help purr-layout`).
 
 ![Side by side: the base version on the left, the real file with its boxes on the right, and the panel's comments view](docs/side-by-side.png)
+
+**GitHub threads.** A PR fetches its review threads and conversation with
+`gh` in the background. Other reviewers' threads show on their lines next to
+your comments, read-only: reply and resolve on GitHub
+(`:help purr-github`). `setup({ github = false })` turns this off.
 
 ## Agents: guides and comments
 
@@ -271,53 +169,27 @@ purr comments [target] [--json]   the open comments (--github: a PR's unresolved
 purr reply <id> <note>            answer a comment, leaving it open
 purr resolve <id> [note]          mark one addressed, with a note
 purr dir [target]                 print .purr/<key>
-purr clean [target]               remove .purr/<key> (and its worktree)
+purr clean [target] [--force]     remove .purr/<key> (and its worktree); --force when it has uncommitted edits
 purr open [target]                open Neovim with that review (`--print` shows the command)
 ```
 
-- **A guide** (`guide.json`) comes from any tool. It adds a summary,
-  decisions for the reviewer, flows, a reading order in sections and
-  findings. An agent runs `purr context`, which prints in a few lines
-  everything it needs to start: the target, where the code and the whole diff
-  are, and each file changed with its hunks numbered (`app/policy.py#2`).
-  It then writes the whole guide as one JSON document and pipes it to
-  `purr guide`. purr fills in what it can (version, target, head, ids),
-  expands hunk ids into line ranges, checks it and writes it only when it
-  has no errors, so a broken guide never lands. `--merge` adds findings or
-  sections to the guide that is there; `--check` checks without writing.
-  A guide written straight to the file is checked by `purr validate`.
-- **GitHub threads.** For a PR, `purr comments --github` prints the
-  unresolved review threads from GitHub (fetched afresh, or the last copy
-  when `gh` fails), and `purr context` counts them.
-- **An open review follows along.** purr watches `.purr/<key>/`: a guide
-  or reply an agent writes through the CLI shows up in Neovim right away,
-  with no `:Purr refresh`.
-- **`:Purr guide [model]`** writes the guide for the open review from
-  Neovim: a background `claude -p` run (`guide_model`, `opus` by default;
-  `:Purr guide sonnet` for another) with read and search tools only. purr
-  gives it the target, the files changed and the whole diff, so it needs no
-  `git`, `gh` or shell. You keep reviewing meanwhile. A **progress window**
-  opens on the right (under the panel when it shows): a spinner, the model and
-  the time so far, then a timestamped log of each file it reads, each search,
-  what it says between steps, and the outcome. `q` hides it (the guide keeps
-  going) and `:Purr guide` shows it again. The panel's status line shows the
-  current step too. purr validates the answer, asks once for a fix if it
-  has errors, then writes `guide.json` and redraws the panel and the boxes
-  without moving your cursor. An answer that still fails is kept in
-  `guide.rejected.json`. `:Purr guide` while one runs shows the progress
-  window; with the window already showing, it offers to stop the guide; `:Purr close`
-  stops it. For progress in your own statusline (the overview tab has no
-  panel), `require("purr.guidegen").status()` returns the same text, or nil
-  when no guide is being written. A PR opened without a guide offers one
-  item per model, `guide_model` first.
-- **Comments** are written by purr. An agent reads `comments.md` (or
-  `purr comments --json`), fixes the code and runs
-  `purr resolve <id> "<what it did>"`, or answers with
-  `purr reply <id> "<answer>"`, which leaves the comment open for you to
-  decide. The note shows under the comment in Neovim.
+- **A guide** (`guide.json`) adds a summary, decisions, flows, a reading
+  order in sections and findings. An agent runs `purr context`, writes the
+  guide as one JSON document and pipes it to `purr guide`, which fills in
+  what it can, checks it and writes it only when it has no errors.
+- **`:Purr guide [model]`** writes one from Neovim: a background
+  `claude -p` run (`guide_model`, `opus` by default) with read and search
+  tools only, and a progress window you can hide with `q`. A PR opened
+  without a guide offers to write one.
+- **Comments** are written by purr to `comments.md`. An agent fixes the code
+  and runs `purr resolve <id> "<what it did>"`, or answers with
+  `purr reply <id> "<answer>"`; the note shows under the comment in Neovim.
+- An open review watches `.purr/<key>/`, so what an agent writes shows up
+  right away.
 
-The formats are documented in [docs/agents.md](docs/agents.md), so you can
-use any LLM or script.
+The formats are in [docs/agents.md](docs/agents.md), so any LLM or script
+can take part; the details are in `:help purr-comments` and
+`:help purr-guide`.
 
 ### Claude Code skills
 
@@ -346,7 +218,7 @@ Or symlink them yourself:
 ln -s "$PWD/skills/purr-guide" "$PWD/skills/purr-address" ~/.claude/skills/
 ```
 
-Both skills need the `purr` CLI on your `PATH` ([Installation](#installation)).
+Both skills need the `purr` CLI on your `PATH` ([Install](#install)).
 
 ## Configuration
 
@@ -393,6 +265,8 @@ sets them with `default`.
 | `PurrDeletedSign` | the sign before removed lines (diff hidden) |
 | `PurrPanelNormal` | the panel's background (default `NormalFloat`) |
 | `PurrFindingBg_*`, `PurrCommentBg_*`, `PurrSectionBg` | the background of comment, finding and section boxes |
+| `PurrDashTab`, `PurrDashTabActive` | the dashboard's tabs |
+| `PurrDashTitle`, `PurrDashDim`, `PurrDashWarn` | the dashboard's headings, dim text and warnings (`⚠ edited`, merged, a `gh` error) |
 
 ## Limitations
 

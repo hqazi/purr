@@ -71,7 +71,10 @@ local comments = {
 
 describe("PR submit with a stub gh", function()
   purr.setup({ guide = false })
-  local s = assert(purr.open({ "#12" }, dir))
+  purr.close()
+  purr.open({ "#12" }, dir) -- gh pr view runs in the background
+  vim.wait(5000, function() return purr.session ~= nil end)
+  local s = assert(purr.session)
   store.write_review(dir, "pr-12", { viewed = {}, dismissed = {}, comments = vim.deepcopy(comments) })
 
   it("the payload: line, range, base side, rename, file-level and outside-hunk", function()
