@@ -45,6 +45,8 @@ describe("hl", function()
     assert.equal(0x123456, vim.api.nvim_get_hl(0, { name = "PurrPanelNormal" }).fg)
     vim.cmd("colorscheme default")
     assert.equal("NormalFloat", vim.api.nvim_get_hl(0, { name = "PurrPanelNormal" }).link)
+    assert.equal("TabLine", vim.api.nvim_get_hl(0, { name = "PurrPanelTab" }).link)
+    assert.equal("TabLine", vim.api.nvim_get_hl(0, { name = "PurrDashTab" }).link)
   end)
 end)
 

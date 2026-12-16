@@ -114,12 +114,12 @@ local LINKS = {
   -- the panel
   { "PurrPanelNormal", "NormalFloat" },
   { "PurrPanelCurrent", "Visual" },
-  { "PurrPanelTab", "StatusLineNC" },
+  { "PurrPanelTab", "TabLine" },
   { "PurrPanelTabActive", "TabLineSel" },
   { "PurrPanelTitle", "Title" },
   { "PurrPanelDim", "Comment" },
   -- the dashboard
-  { "PurrDashTab", "StatusLineNC" },
+  { "PurrDashTab", "TabLine" },
   { "PurrDashTabActive", "TabLineSel" },
   { "PurrDashTitle", "Statement" },
   { "PurrDashDim", "Comment" },
