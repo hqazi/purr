@@ -70,6 +70,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The README is shorter: features, install and a five-step quick start from
+  `:Purr home` come first; the details live in `:help purr`. The lazy.nvim
+  spec maps `<leader>pr` to `:Purr home` and links the `purr` CLI into
+  `~/.local/bin` in its `build` step.
 - The overview is a large centred float over the review (about 80% of the
   editor, like the dashboard) instead of a tab page of its own.
   `<localleader>o` / `:Purr overview` opens and closes it; `<CR>` closes it

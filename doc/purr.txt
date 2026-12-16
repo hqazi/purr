@@ -45,7 +45,9 @@ worktree, so pickers, :grep and the LSP see the reviewed code. Your branch
 and uncommitted work stay as they are; no branch is created. `:Purr close`
 closes the tab and keeps the worktree; opening the review again moves it to
 the target's head unless you changed files in it. The worktree has only
-tracked files (no dependencies or build output). `:Purr` and the CLI run
+tracked files (no dependencies or build output; install them there if your
+LSP needs them, and add `.purr` to the excludes of a language server that
+indexes ignored directories). `:Purr` and the CLI run
 inside a worktree act on its review. `setup({ worktree = false })` opens
 such targets as read-only buffers instead.
 
@@ -214,10 +216,10 @@ A PR's review threads on GitHub show next to your comments, read-only. purr
 fetches them and the conversation with one `gh api graphql` call when the PR
 opens and on :Purr refresh, in the background, and keeps the last copy in
 `.purr/pr-<n>/github.json`. An open thread is a box on its line (author,
-replies, first comment), a resolved one a dim line; <CR> on it shows the
-whole thread in a float, where o opens it on GitHub. Outdated threads (their
-code changed since) are listed in the panel and the overview only. Reply and
-resolve on GitHub. `github = false` in setup() turns this off.
+replies, first comment), a resolved one a dim line; <localleader>h collapses
+it like any box, and <CR> on it shows the whole thread in a float, where o
+opens it on GitHub. Outdated threads (their code changed since) are listed in
+the panel and the overview only. Reply and resolve on GitHub. `github = false` in setup() turns this off.
 
 ==============================================================================
 4. Commands                                                   *purr-commands*
