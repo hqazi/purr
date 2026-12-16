@@ -74,7 +74,10 @@ lua/purr/tree.lua        file / section tree for the panel (build is pure)
 lua/purr/overview.lua    the overview, a dashboard in its own tab page
 lua/purr/dashboard.lua   :Purr home / reviews / prs: the reviews and PRs float (build is pure)
 lua/purr/comments.lua    comment model (pure), boxes, floats, comments.md
-lua/purr/ask.lua         chats: prompt, claude args, stream parser (pure), UI
+lua/purr/ask.lua         chats: what callers require; reads each name from chat/*
+lua/purr/chat/prompt.lua chats, pure: prompt, claude args, stream parser, transcript, decorations
+lua/purr/chat/ui.lua     chats: threads, chat buffer, input, drawing, sending, :Purr threads
+lua/purr/chat/history.lua the chat history in the panel
 lua/purr/guidegen.lua    :Purr guide: prompt and JSON extraction (pure), the background claude run
 lua/purr/submit.lua      GitHub review: payload (pure), submit buffer, gh api
 lua/purr/github.lua      a PR's threads and conversation on GitHub: graphql query, parse (pure), the cache
@@ -261,7 +264,13 @@ the review, the overlay off) closes it. `state.syncing` guards against the
 
 ## Chats
 
-`ask.lua` builds a short first prompt (guide summary and findings, the
+The chat code is in `lua/purr/chat/`: `prompt.lua` (pure), `ui.lua` and
+`history.lua`. The rest of purr requires `purr.ask`, a module with no code
+of its own: its `__index` reads each name from `ui`, `history` then
+`prompt`, so `ask.shown`, `ask.runs` and `ask.hist` read the state as it is
+now. Below, `ask.x` names that module's `x` wherever it lives.
+
+purr builds a short first prompt (guide summary and findings, the
 files changed, the selected lines and the diff hunks on them), runs `claude -p` with
 `--output-format stream-json`, parses the stream as it arrives and renders
 it into the panel's chat buffer. Follow-ups use `--resume <session id>`. The session has no shell, so
@@ -373,7 +382,7 @@ Ideas that fit the design but aren't built yet:
   comments in place while an agent edits. Small to medium.
 - **Commit ranges** (`:Purr a..b`) and stepping commit by commit. Small.
 - **Other chat CLIs.** The chat runs `claude`; another agent CLI needs its
-  own args and stream parser in `ask.lua`. Medium.
+  own args and stream parser in `chat/prompt.lua`. Medium.
 - **Word diff inline.** Side by side gets changed words from diff mode;
   inline could mark them on an added line that replaces a removed one.
   Small.
