@@ -45,8 +45,8 @@ hard to find. The current design turns that around: the user reviews on
 their own in the checkout they have open, and AI is an optional guide that
 any tool can write. A target that isn't checked out does get a worktree
 again, but purr makes it on `:Purr`, keeps it next to the review's files in
-`.purr/<key>/wt`, lists it in `:Purr reviews` and removes it with the
-review.
+`.purr/<key>/wt`, lists it in the dashboard (`:Purr home`) and removes it
+with the review.
 
 A diff tab (one generated buffer with every file, a file tree, unified or
 side-by-side layout, treesitter colours) survived from `prr` next to the
@@ -72,6 +72,7 @@ lua/purr/overlay.lua     the review view: overlay, side by side, file keys, ]] /
 lua/purr/panel.lua       the Purr panel: files / comments / chat views
 lua/purr/tree.lua        file / section tree for the panel (build is pure)
 lua/purr/overview.lua    the overview, a dashboard in its own tab page
+lua/purr/dashboard.lua   :Purr home / reviews / prs: the reviews and PRs float (build is pure)
 lua/purr/comments.lua    comment model (pure), boxes, floats, comments.md
 lua/purr/ask.lua         chats: prompt, claude args, stream parser (pure), UI
 lua/purr/guidegen.lua    :Purr guide: prompt and JSON extraction (pure), the background claude run
@@ -153,7 +154,7 @@ review in the main checkout. `store.home(top)` maps a worktree back to its
 `init.open` gives a worktree review a tab page with `:tcd` to the worktree
 (`session.tab`); `:Purr close` closes it. The chat runs in the worktree with
 `--add-dir` on `.purr/<key>/` for the diff. `store.clean` (`:Purr clean`,
-`:Purr reviews!`, `purr clean`) runs `git worktree remove --force`
+the dashboard's `dd` and `D`, `purr clean`) runs `git worktree remove --force`
 and `prune` before deleting the directory. A PR head that isn't local is
 fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
 
@@ -212,6 +213,24 @@ other views; `overview.lua` keeps `{ tab, review_tab }` and switches
 between them. Anything that opens code (`overlay.code_win`, `panel.show`)
 calls `overview.leave()` first, so it always lands in the review's tab.
 Prose wraps to the window, at most `overview.max_width` columns.
+
+## The dashboard
+
+`:Purr home` (and `:Purr reviews`, `:Purr prs` for a tab) is one centred
+float, like `:Mason`: about 80% of the editor, at most 120 columns,
+resized on `VimResized`. `dashboard.build(data, opts)` is pure: it turns
+the gathered data (`here`, `reviews`, `prs`, the open session's key) into
+lines, highlights and `rows`, the line → row map `<CR>`, `dd` and the
+other keys act on. Opening gathers synchronously and cheaply: "Here" is
+`git status` and `git diff --name-only` in the checkout, and each review
+row `store.reviews` plus one `git diff --name-only` (the total that
+`review.json`'s viewed marks are counted against) and `store.risks`. The
+PR list is `target.pr_list_async`, started on open and on `r`, with a
+spinner (a `vim.uv` timer) until it lands; an answer for a closed or
+refreshed dashboard is dropped. `<CR>` closes the float and calls
+`init.open` with the row's words in the checkout that holds `.purr/`.
+Removing the open review closes its tab page, and with it a float opened
+there; the dashboard then opens again.
 
 ## Side by side
 

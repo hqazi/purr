@@ -118,6 +118,12 @@ local LINKS = {
   { "PurrPanelTabActive", "TabLineSel" },
   { "PurrPanelTitle", "Title" },
   { "PurrPanelDim", "Comment" },
+  -- the dashboard
+  { "PurrDashTab", "StatusLineNC" },
+  { "PurrDashTabActive", "TabLineSel" },
+  { "PurrDashTitle", "Statement" },
+  { "PurrDashDim", "Comment" },
+  { "PurrDashWarn", "DiagnosticWarn" },
   -- the files view (tree)
   { "PurrTreeOverview", "Title" },
   { "PurrTreeDir", "Directory" },

@@ -49,6 +49,32 @@ tracked files (no dependencies or build output). `:Purr` and the CLI run
 inside a worktree act on its review. `setup({ worktree = false })` opens
 such targets as read-only buffers instead.
 
+                                                              *purr-dashboard*
+:Purr home                                                       *:Purr-home*
+    A float with two tabs. Reviews: under "Here", what `:Purr` would open
+    (uncommitted changes; the current branch against the default branch)
+    with its file count, then every review in `.purr/` with its files
+    viewed, open comments, guide, worktree, a merged or closed PR, `⚠ edited`
+    or `⚠ unsaved` when removing it would lose work, and when it was last
+    opened; `▸` marks the open one. Pull requests: `gh pr list` in the
+    background, those that wait for your review (`review-requested:@me`)
+    first, then your own (`--author @me`), with draft, author and age, and
+    "in .purr/" when you have a review of it. Keys in the float:
+      R  P  <Tab>   Reviews / Pull requests / the other tab
+      <CR>          open the row (the review, the changes, the PR)
+      dd            remove the review, after a confirm that says when
+                    unsaved buffers or uncommitted worktree edits are lost
+      D             remove every review of a merged or closed PR, after
+                    one confirm that lists them
+      r             refresh
+      g?            the keys
+      q  <Esc>      close
+    Highlights: `PurrDashTab`, `PurrDashTabActive`, `PurrDashTitle`,
+    `PurrDashDim`, `PurrDashWarn`.
+:Purr reviews    The dashboard on its Reviews tab.
+:Purr prs        The dashboard on its Pull requests tab. A PR opened without
+                a guide offers to write one (`guide` in |purr-setup|).
+
 Data lives in `<top>/.purr/<key>/` (`changes`, `branch-<slug>`, `pr-<n>`),
 excluded from git: `target.json`, `review.json`, `comments.md`, `threads/`,
 `diff.patch` (the whole diff, for the chat agent), `wt/` (|purr-worktree|),
@@ -223,21 +249,13 @@ resolve on GitHub. `github = false` in setup() turns this off.
 :Purr comments   The open comments in the quickfix list.
 :Purr submit     Post the review to GitHub (PR targets): edit the body,
                 <Tab> cycles Approve / Comment / Request changes.
-:Purr prs        Pick a PR with `gh pr list`: those that wait for your review
-                (`review-requested:@me`) first, then your own (`--author @me`),
-                one row each with its author, age and, when you have a review of
-                it, its open comments. Opens the chosen one like `:Purr <n>`.
-                A PR opened without a guide offers to write one (`guide` in
-                |purr-setup|).
+:Purr home, :Purr reviews, :Purr prs
+                The dashboard (|purr-dashboard|).
 :Purr guide [model]                                           *:Purr-guide*
     Write the guide of the open review in the background (|purr-guide|).
 :Purr refresh    Re-diff, reload the guide and review.json.
-:Purr reviews    Pick a review in `.purr/` (title, open comments, merged or
-                closed, worktree) and open it. :Purr reviews! removes the
-                one you pick instead: its worktree, comments and chats,
-                after a confirm.
 :Purr clean      Delete `.purr/<key>/` (and its worktree) after a confirm.
-                The confirms here and in :Purr reviews! say when unsaved
+                The confirms here and in the dashboard say when unsaved
                 buffers or uncommitted edits in the worktree would be lost.
 :Purr close      End the session: overlays and keys off, panel and the
                 side-by-side window closed; a worktree review's tab closed.

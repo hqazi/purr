@@ -1,4 +1,4 @@
--- :Purr prs (the picker rows, then the picker on the demo repo with a stub gh) and the guide offer after opening a PR.
+-- PR ages, `gh` and the fetch in the background on the demo repo with a stub gh, and the guide offer after opening a PR.
 local target = require("purr.target")
 local purr = require("purr")
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
@@ -13,31 +13,6 @@ describe("target.age", function()
     assert.equal("2d", target.age("2026-03-08T11:00:00Z", now))
     assert.equal("3mo", target.age("2025-12-10T12:00:00Z", now))
     assert.equal("", target.age("nonsense", now))
-  end)
-end)
-
-describe("target.pr_rows", function()
-  local now = 1773144000
-  local groups = {
-    { label = "review requested", prs = {
-      { number = 7, title = "Add members", author = { login = "demo" }, updatedAt = "2026-03-08T11:00:00Z" },
-      { number = 9, title = "Fix ACL", author = { login = "sam" }, isDraft = true, updatedAt = "2026-03-10T09:00:00Z" },
-    } },
-    { label = "yours", prs = {
-      { number = 9, title = "Fix ACL", author = { login = "sam" }, updatedAt = "2026-03-10T09:00:00Z" },
-      { number = 3, title = "Docs", author = { login = "me" }, updatedAt = "2026-03-10T11:55:00Z" },
-    } },
-  }
-  it("one row per PR, review requested first, a PR in both groups once", function()
-    local rows = target.pr_rows(groups, { now = now, open = { [3] = 2, [7] = 1 } })
-    assert.equal({
-      { number = 7, text = "#7  Add members  · demo · 2d · 1 open comment" },
-      { number = 9, text = "#9  Fix ACL  · sam · draft · 3h" },
-      { number = 3, text = "#3  Docs  · me · 5m · 2 open comments" },
-    }, rows)
-  end)
-  it("no PRs, no rows", function()
-    assert.equal({}, target.pr_rows({ { label = "x", prs = {} } }, { now = now }))
   end)
 end)
 
@@ -85,54 +60,6 @@ end
 vim.cmd("cd " .. vim.fn.fnameescape(dir))
 purr.setup({ guide = false })
 vim.cmd("runtime plugin/purr.lua")
-
---- :Purr prs, then wait for gh's answer and, when a PR was picked, for its session.
-local function prs()
-  offered, notes = nil, {}
-  vim.cmd("Purr prs")
-  vim.wait(5000, function() return offered ~= nil or #notes > 0 end)
-  if offered then vim.wait(5000, function() return purr.session ~= nil end) end
-end
-
-describe(":Purr prs on the demo repo with a stub gh", function()
-  it("lists both groups in one select, review requested first, and opens the chosen PR", function()
-    prs()
-    local texts = vim.tbl_map(function(r) return r.text end, offered.items)
-    assert.matches("^#12  Authorise reads by membership  · demo · ", texts[1])
-    assert.matches("^#15  Docs tidy  · me · ", texts[2])
-    assert.equal(2, #texts)
-    local log = table.concat(vim.fn.readfile(bin .. "/log"), "\n")
-    assert.matches("pr list %-%-json number,title,author,headRefName,isDraft,updatedAt,reviewDecision %-%-search review%-requested:@me", log)
-    assert.matches("pr list %-%-json [%w,]+ %-%-author @me", log)
-    assert.equal("pr-12", purr.session.target.key)
-    purr.close()
-  end)
-
-  it("shows the open comments of a PR that already has a review", function()
-    local store = require("purr.store")
-    store.write_review(dir, "pr-12", { viewed = {}, dismissed = {}, comments = { { id = "c1", file = "app/authz.py",
-      line = 3, side = "head", type = "issue", status = "open", body = "x", at = "x" } } })
-    prs()
-    assert.matches("· 1 open comment$", offered.items[1].text)
-    purr.close()
-  end)
-
-  it("gh failing says why and offers nothing", function()
-    vim.fn.writefile({}, bin .. "/fail")
-    prs()
-    vim.fn.delete(bin .. "/fail")
-    assert.equal(nil, offered)
-    assert.matches("gh pr list: not logged in", notes[#notes].msg)
-  end)
-
-  it("no PRs: a note, no select", function()
-    json("requested.json", {})
-    json("mine.json", {})
-    prs()
-    assert.equal(nil, offered)
-    assert.matches("no open PRs", notes[#notes].msg)
-  end)
-end)
 
 describe("gh and fetch in the background", function()
   json("requested.json", { { number = 12, title = "Authorise reads by membership", author = { login = "demo" },

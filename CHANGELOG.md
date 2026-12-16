@@ -8,6 +8,14 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `:Purr home`: the dashboard, a float with two tabs. Reviews lists what
+  `:Purr` would open here and every review in `.purr/` (files viewed, open
+  comments, guide, worktree, merged or closed, `⚠ edited` / `⚠ unsaved`,
+  age); Pull requests lists `gh pr list` in the background. `<CR>` opens a
+  row, `dd` removes a review, `D` removes every review of a merged or closed
+  PR, `r` refreshes, `g?` lists the keys. New highlight groups
+  `PurrDashTab`, `PurrDashTabActive`, `PurrDashTitle`, `PurrDashDim`,
+  `PurrDashWarn`.
 - An API for agents in `bin/purr`. `purr context` prints the review in a few
   lines: the target, where the code and the whole diff are, the state of the
   guide and the comments, and every file changed with its hunks numbered
@@ -126,6 +134,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- `:Purr reviews!` and the two `vim.ui.select` pickers: `:Purr reviews` and
+  `:Purr prs` open the dashboard on their tab, and `dd` there removes a
+  review.
 - `<localleader>n` / `<localleader>p` (`file_keys.next` / `.prev`): `]]` /
   `[[` follow the review order now.
 

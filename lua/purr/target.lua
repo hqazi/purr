@@ -149,31 +149,6 @@ function M.age(iso, now)
   return math.floor(secs / (86400 * 30)) .. "mo"
 end
 
---- Picker rows for `groups` (from `pr_list`), pure: { { number, text }, … } in
---- group order, a PR in two groups once. `opts.now` is the epoch second (default now)
---- and `opts.open` maps a PR number to its open comments in `.purr/`.
-function M.pr_rows(groups, opts)
-  opts = opts or {}
-  local now = opts.now or os.time()
-  local rows, seen = {}, {}
-  for _, g in ipairs(groups) do
-    for _, pr in ipairs(g.prs) do
-      if pr.number and not seen[pr.number] then
-        seen[pr.number] = true
-        local author = type(pr.author) == "table" and pr.author.login or pr.author
-        local parts = { author, M.age(pr.updatedAt, now) }
-        if pr.isDraft then table.insert(parts, 2, "draft") end
-        local open = opts.open and opts.open[pr.number]
-        if open then table.insert(parts, ("%d open comment%s"):format(open, open == 1 and "" or "s")) end
-        parts = vim.tbl_filter(function(p) return p and p ~= "" end, parts)
-        table.insert(rows, { number = pr.number,
-          text = ("#%d  %s  · %s"):format(pr.number, pr.title or "", table.concat(parts, " · ")) })
-      end
-    end
-  end
-  return rows
-end
-
 local function merge_base(top, base_ref, head)
   if not git.rev_parse(top, base_ref) then return nil, "unknown base " .. base_ref end
   return git.merge_base(top, base_ref, head)

@@ -215,6 +215,21 @@ function M.diff_text(cwd, base, head, context)
   return table.concat(parts)
 end
 
+--- The paths changed from `base` to `head` (`git diff --name-only`, cheap: no
+--- hunks); with no `head`, to the working tree, untracked files included. Or nil and an error.
+function M.changed_paths(cwd, base, head)
+  local args = { "diff", "--name-only", "--no-ext-diff", "-M", base }
+  if head then table.insert(args, head) end
+  table.insert(args, "--")
+  local out, err = M.run(args, cwd)
+  if not out then return nil, err end
+  local paths = vim.split(out, "\n", { trimempty = true })
+  if head then return paths end
+  local untracked, uerr = M.untracked(cwd)
+  if not untracked then return nil, uerr end
+  return vim.list_extend(paths, untracked)
+end
+
 --- Number of lines of `path` at `rev`, or nil if it does not exist there.
 function M.line_count(cwd, rev, path)
   local out = M.run({ "cat-file", "blob", rev .. ":" .. path }, cwd)

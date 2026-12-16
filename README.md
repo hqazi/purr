@@ -104,9 +104,8 @@ ln -s ~/.local/share/nvim/lazy/purr/bin/purr ~/.local/bin/purr
 :Purr                 " uncommitted changes (the current branch on a clean tree)
 :Purr feature/x       " a local branch against the default branch
 :Purr 123             " a PR
-:Purr prs             " pick a PR: the ones waiting for your review, then yours
+:Purr home            " the dashboard: what you can review here, your reviews, your PRs
 :Purr --base main     " everything on this branch so far, committed or not
-:Purr reviews         " the reviews you have: pick one to open it again (`:Purr reviews!` removes)
 :Purr guide           " with a review open: Claude writes its guide in the background
 ```
 
@@ -141,9 +140,8 @@ branch is created.
 - `:Purr close` closes the tab and keeps the worktree, so `:Purr 123` later
   opens straight away. If the PR moved on, the worktree moves to the new
   head (unless you edited files in it).
-- `:Purr reviews` lists every review in `.purr/` (title, open comments,
-  merged or closed, worktree) and opens the one you pick. `:Purr reviews!`
-  removes it instead, after a confirm: the worktree and the review's
+- The dashboard (`:Purr home`, below) lists every review in `.purr/`;
+  `dd` there removes one after a confirm: the worktree and the review's
   comments and chats together.
 - The worktree has only what git tracks: no `node_modules`, build output or
   `.env`. Install dependencies there if your LSP needs them.
@@ -151,6 +149,41 @@ branch is created.
   copy under `.purr/`, add `.purr` to its excludes.
 - `setup({ worktree = false })` turns this off: such targets then open as
   read-only buffers, without LSP.
+
+### The dashboard
+
+`:Purr home` opens a float with two tabs. **Reviews** (also `:Purr reviews`)
+lists under "Here" what `:Purr` would open (uncommitted changes, the current
+branch against the default one, with their file counts), then every review in
+`.purr/`: files viewed, open comments, whether it has a guide, a worktree, a
+merged or closed PR, `⚠ edited` / `⚠ unsaved` when removing it would lose
+work, and when it was last opened; `▸` marks the open one. **Pull requests**
+(also `:Purr prs`) lists the PRs that wait for your review, then your own,
+from `gh pr list` in the background, marking those you already have a
+review of.
+
+```
+╭──────────────────────────────── purr ────────────────────────────────╮
+│  [R] Reviews (3)   [P] Pull requests (5)           g? help   q close │
+│                                                                      │
+│  Here                                                                │
+│    uncommitted changes               4 files                         │
+│    feature/notebook-members vs main  7 files                         │
+│                                                                      │
+│  Reviews                                                             │
+│  ▸ PR #42  Authorise notebook reads  3/7 viewed · 2 open · guide     │
+│      worktree · opened 2h ago                                        │
+│    branch feature/x                  0/4 viewed                      │
+│    PR #38  Old migration             merged · ⚠ edited               │
+│                                                                      │
+│  <CR> open   dd remove   D remove merged/closed   r refresh          │
+╰──────────────────────────────────────────────────────────────────────╯
+```
+
+Keys in the dashboard: `R` / `P` (or `<Tab>`) switch tabs, `<CR>` opens the
+row, `dd` removes a review (after a confirm that says what would be lost),
+`D` removes every review of a merged or closed PR in one confirm, `r`
+refreshes, `g?` lists the keys and `q` or `<Esc>` closes.
 
 To try it without touching a real project, build the demo repo:
 `make demo DIR=/tmp/purr-demo`, then `cd /tmp/purr-demo` and run `:Purr`.
@@ -220,11 +253,10 @@ still work. If `\` is out of reach, LazyVim's own way is
 `vim.g.maplocalleader = ","` in `lua/config/options.lua`. With which-key
 installed, the prefix shows up as the group "purr" on changed files.
 
-More commands: `:Purr prs` (pick a PR from `gh pr list`; a PR opened without a guide offers to write one, see `guide`
-under Configuration), `:Purr guide [model]` (write the guide, below), `:Purr chat` (show or hide the chat), `:Purr threads` (chats
+More commands: `:Purr home`, `:Purr reviews` and `:Purr prs` (the dashboard, above; a PR opened without a guide
+offers to write one, see `guide` under Configuration), `:Purr guide [model]` (write the guide, below), `:Purr chat` (show or hide the chat), `:Purr threads` (chats
 in the quickfix list), `:Purr comments` (open comments in the quickfix list),
-`:Purr submit` (PR targets), `:Purr refresh`, `:Purr reviews` (pick a review
-to open; `:Purr reviews!` to remove one), `:Purr clean` and `:Purr close`.
+`:Purr submit` (PR targets), `:Purr refresh`, `:Purr clean` and `:Purr close`.
 
 In the comment float, `<C-t>` cycles the type and `<C-s>` or `:w` saves. In
 the list float (`<CR>` on a box), `e` edits, `d` deletes and `x` resolves.
@@ -395,6 +427,8 @@ sets them with `default`.
 | `PurrDeletedSign` | the sign before removed lines (diff hidden) |
 | `PurrPanelNormal` | the panel's background (default `NormalFloat`) |
 | `PurrFindingBg_*`, `PurrCommentBg_*`, `PurrSectionBg` | the background of comment, finding and section boxes |
+| `PurrDashTab`, `PurrDashTabActive` | the dashboard's tabs |
+| `PurrDashTitle`, `PurrDashDim`, `PurrDashWarn` | the dashboard's headings, dim text and warnings (`⚠ edited`, merged, a `gh` error) |
 
 ## Limitations
 

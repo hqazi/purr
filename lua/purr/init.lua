@@ -264,26 +264,6 @@ function M.offer_guide(s)
   end)
 end
 
---- :Purr prs: pick one of your open PRs, or one that waits for your review, and open it.
-function M.prs()
-  local top = git.toplevel(vim.fn.getcwd())
-  if not top then return notify("not in a git checkout", vim.log.levels.ERROR) end
-  local home = store.home(top)
-  target.pr_list_async(top, function(groups, err)
-    if not groups then return notify(err, vim.log.levels.ERROR) end
-    local open = {}
-    for _, e in ipairs(store.reviews(home)) do
-      if e.target.kind == "pr" then open[e.target.number] = e.open end
-    end
-    local rows = target.pr_rows(groups, { open = open })
-    if #rows == 0 then return notify("no open PRs for you here") end
-    vim.ui.select(rows, { prompt = "purr PRs (review requested first)", format_item = function(r) return r.text end },
-      function(row)
-        if row then M.open({ tostring(row.number) }) end
-      end)
-  end)
-end
-
 --- Say what is wrong with the guide, if anything.
 function M.report_guide(res)
   if not res then return end
@@ -450,31 +430,6 @@ function M.remove(home, key)
   return store.clean(home, key)
 end
 
---- :Purr reviews: pick a review in `.purr/` and open it; `:Purr reviews!` (`remove`) removes the one you pick
---- instead, after a confirm.
-function M.reviews(remove)
-  local home
-  if M.session then
-    home = M.session.home
-  else
-    local top = git.toplevel(vim.fn.getcwd())
-    if not top then return notify("not in a git checkout", vim.log.levels.ERROR) end
-    home = store.home(top)
-  end
-  local list = store.reviews(home)
-  if #list == 0 then return notify("no reviews in " .. store.root(home)) end
-  vim.ui.select(list, { prompt = remove and "purr reviews: remove" or "purr reviews", format_item = store.label },
-    function(e)
-      if not e then return end
-      if not remove then return M.open(target.words(e.target), home) end
-      local warn = store.risk_text(store.risks(home, e.key))
-      local msg = ("Remove the review %s (comments, chats%s)?"):format(e.key, e.worktree and ", worktree" or "")
-      if vim.fn.confirm(msg .. (warn and "\n" .. warn or ""), "&Yes\n&No", 2) ~= 1 then return end
-      M.remove(home, e.key)
-      M.notify("removed " .. e.key)
-    end)
-end
-
 --- :Purr comments: the open comments in the quickfix list.
 function M.comments()
   local home, key, top = here()
@@ -521,8 +476,9 @@ M.commands = {
   end },
   clean = { desc = "delete this review's .purr/<key>/", run = function() return M.clean() end },
   comments = { desc = "the open comments in the quickfix list", run = function() return M.comments() end },
-  reviews = { desc = "pick a review in .purr/ (! removes it)", run = function(_, o) return M.reviews(o.bang) end },
-  prs = { desc = "pick a PR", run = function() return M.prs() end },
+  home = { desc = "the dashboard: your reviews and PRs", run = function() return require("purr.dashboard").open("reviews") end },
+  reviews = { desc = "the dashboard's Reviews tab", run = function() return require("purr.dashboard").open("reviews") end },
+  prs = { desc = "the dashboard's Pull requests tab", run = function() return require("purr.dashboard").open("prs") end },
   submit = { desc = "post the review to GitHub", run = function() return require("purr.submit").open() end },
 }
 
