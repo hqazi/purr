@@ -157,19 +157,27 @@ function M.label(e)
   return table.concat(parts, " · ")
 end
 
---- What removing review `key` would lose: { unsaved = { path… }, edited = bool }.
---- `unsaved` lists the modified buffers under its worktree (paths relative to
---- it); `edited` is whether the worktree has uncommitted changes.
-function M.risks(top, key)
-  local wt = M.worktree(top, key)
-  local prefix = wt .. "/"
+--- The modified buffers under review `key`'s worktree, as paths relative to it.
+function M.unsaved(top, key)
+  local prefix = M.worktree(top, key) .. "/"
   local unsaved = {}
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     local name = vim.api.nvim_buf_get_name(b)
     if name:sub(1, #prefix) == prefix and vim.bo[b].modified then table.insert(unsaved, name:sub(#prefix + 1)) end
   end
-  local edited = vim.uv.fs_stat(wt .. "/.git") ~= nil and require("purr.git").dirty(wt)
-  return { unsaved = unsaved, edited = edited }
+  return unsaved
+end
+
+--- What removing review `key` would lose: { unsaved = { path… }, edited = bool }.
+--- `unsaved` lists the modified buffers under its worktree (`M.unsaved`);
+--- `edited` is whether the worktree has uncommitted changes: a `git status`
+--- there, unless the caller already knows and passes it.
+function M.risks(top, key, edited)
+  if edited == nil then
+    local wt = M.worktree(top, key)
+    edited = vim.uv.fs_stat(wt .. "/.git") ~= nil and require("purr.git").dirty(wt)
+  end
+  return { unsaved = M.unsaved(top, key), edited = edited }
 end
 
 --- The warning for `risks` (from `M.risks`), or nil when nothing would be lost (pure).
@@ -182,12 +190,31 @@ function M.risk_text(risks)
   return table.concat(parts, " and ") .. " will be lost"
 end
 
+--- Where `clean` with `background` moves a review before deleting it.
+function M.trash(top) return M.root(top) .. "/.trash" end
+
 --- Delete `.purr/<key>`, its worktree included. Returns true if there was
---- something to delete.
-function M.clean(top, key)
+--- something to delete. With `background` (the editor), the directory is
+--- moved to `.purr/.trash/` and git forgets the worktree at once, and an
+--- `rm -rf` of the trash deletes the files without blocking: a monorepo's
+--- worktree takes seconds to delete.
+function M.clean(top, key, background)
   local d = M.dir(top, key)
   if vim.fn.isdirectory(d) == 0 then return false end
-  require("purr.git").remove_worktree(top, M.worktree(top, key))
+  local git = require("purr.git")
+  if background then
+    local trash = M.trash(top)
+    vim.fn.mkdir(trash, "p")
+    local to = ("%s/%s-%d"):format(trash, key, vim.uv.hrtime())
+    if vim.uv.fs_rename(d, to) then
+      git.run({ "worktree", "prune" }, top)
+      -- the whole trash: what an earlier rm left behind, cut short by quitting, goes too
+      local ok = pcall(vim.system, { "rm", "-rf", trash }, { detach = true })
+      if not ok then vim.fn.delete(trash, "rf") end
+      return true
+    end
+  end
+  git.remove_worktree(top, M.worktree(top, key))
   vim.fn.delete(d, "rf")
   return true
 end

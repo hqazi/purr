@@ -37,7 +37,8 @@ Each target has a directory `<top>/.purr/<key>/`, where `<top>` is the
 checkout's top level and `<key>` is `changes`, `branch-<slug>` or `pr-<n>`.
 The slug is the branch name with every character outside `[A-Za-z0-9._-]`
 turned into `-`. purr adds `/.purr/` to the repo's `info/exclude` the first
-time it runs, so the directory never shows in `git status`.
+time it runs, so the directory never shows in `git status`. `.purr/.trash/`
+holds reviews the editor is deleting in the background; it is not a review.
 
 | File | Owner | Contents |
 |---|---|---|

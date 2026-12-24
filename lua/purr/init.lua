@@ -427,7 +427,7 @@ function M.remove(home, key)
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_get_name(b):sub(1, #wt) == wt then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
   end
-  return store.clean(home, key)
+  return store.clean(home, key, true)
 end
 
 --- :Purr comments: the open comments in the quickfix list.

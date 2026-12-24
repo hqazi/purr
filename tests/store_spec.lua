@@ -71,5 +71,20 @@ describe("store files", function()
     assert.equal(0, vim.fn.isdirectory(top .. "/.purr/pr-7"))
   end)
 
+  it("cleans a key in the background: gone from .purr/ at once, deleted from the trash after", function()
+    store.write_target(top, { kind = "pr", key = "pr-8", number = 8 })
+    vim.fn.mkdir(store.trash(top) .. "/pr-1-123/wt", "p") -- left behind by an earlier rm
+    assert.truthy(store.clean(top, "pr-8", true))
+    assert.equal(0, vim.fn.isdirectory(top .. "/.purr/pr-8"))
+    assert.equal({}, vim.tbl_map(function(e) return e.key end, store.reviews(top)))
+    assert.truthy(vim.wait(5000, function() return vim.fn.isdirectory(store.trash(top)) == 0 end), "the trash is emptied")
+    assert.falsy(store.clean(top, "pr-8", true))
+  end)
+
+  it("takes a known worktree state instead of running git status", function()
+    assert.equal({ unsaved = {}, edited = true }, store.risks(top, "pr-9", true))
+    assert.equal({ unsaved = {}, edited = false }, store.risks(top, "pr-9"))
+  end)
+
   vim.fn.delete(top, "rf")
 end)

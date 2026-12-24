@@ -161,9 +161,12 @@ review in the main checkout. `store.home(top)` maps a worktree back to its
 
 `init.open` gives a worktree review a tab page with `:tcd` to the worktree
 (`session.tab`); `:Purr close` closes it. The chat runs in the worktree with
-`--add-dir` on `.purr/<key>/` for the diff. `store.clean` (`:Purr clean`,
-the dashboard's `dd` and `D`, `purr clean`) runs `git worktree remove --force`
-and `prune` before deleting the directory. A PR head that isn't local is
+`--add-dir` on `.purr/<key>/` for the diff. `store.clean` (`purr clean`)
+runs `git worktree remove --force` and `prune` before deleting the
+directory. In the editor (`:Purr clean`, the dashboard's `dd` and `D`) it
+moves `.purr/<key>` to `.purr/.trash/`, runs `prune` and leaves the files to
+a detached `rm -rf` of the trash: a monorepo's worktree takes seconds to
+delete. A PR head that isn't local is
 fetched as `refs/pull/<n>/head` from `origin`, without creating a branch.
 
 ## Real files
@@ -231,10 +234,15 @@ float, like `:Mason`: about 80% of the editor, at most 120 columns,
 resized on `VimResized`. `dashboard.build(data, opts)` is pure: it turns
 the gathered data (`here`, `reviews`, `prs`, the open session's key) into
 lines, highlights and `rows`, the line → row map `<CR>`, `dd` and the
-other keys act on. Opening gathers synchronously and cheaply: "Here" is
-`git status` and `git diff --name-only` in the checkout, and each review
-row `store.reviews` plus one `git diff --name-only` (the total that
-`review.json`'s viewed marks are counted against) and `store.risks`. The
+other keys act on. The float opens at once with `store.reviews` (JSON
+reads) and the unsaved buffers; the git calls run in the background
+(`git.run_async`) and redraw as each lands, since in a monorepo they take
+seconds: "Here" is `git diff --name-only` and the untracked files in the
+checkout (`checking…` until then), and each review row one `git diff
+--name-only` (the total that `review.json`'s viewed marks are counted
+against) and, for a worktree, a `git status` there (`⚠ edited`, and what
+the `dd` / `D` confirms reuse). `render` keeps the cursor on its row as rows
+land above it. A removal drops the rows instead of gathering again. The
 PR list is `target.pr_list_async`, started on open and on `r`, with a
 spinner (a `vim.uv` timer) until it lands; an answer for a closed or
 refreshed dashboard is dropped. `<CR>` closes the float and calls
