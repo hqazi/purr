@@ -217,6 +217,10 @@ describe(":Purr home on the demo repo", function()
     home("Purr reviews")
     on("branch feature/")
     assert.matches("^  ▸ ", vim.api.nvim_get_current_line())
+    on("worktree · opened")
+    local l = vim.api.nvim_win_get_cursor(0)[1]
+    dash.render()
+    assert.equal(l, vim.api.nvim_win_get_cursor(0)[1], "a redraw keeps the cursor on a review's second line")
     on("Here")
     notes = {}
     press("dd")

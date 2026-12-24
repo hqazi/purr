@@ -252,7 +252,8 @@ local function review_rows(home, on_update)
   for _, e in ipairs(list) do
     local t = e.target
     e.guide = vim.fn.filereadable(store.dir(home, e.key) .. "/guide.json") == 1
-    e.risks = { unsaved = store.unsaved(home, e.key), edited = not e.worktree and false or nil }
+    e.risks = { unsaved = store.unsaved(home, e.key) }
+    if not e.worktree then e.risks.edited = false end
     if t.base then
       started = started + 1
       git.changed_paths_async(home, t.base, t.head, function(paths)
@@ -322,7 +323,9 @@ function M.render(first)
   local lnums = vim.tbl_keys(b.rows)
   table.sort(lnums)
   local l
-  if not first and was then
+  if not first and was and identity(b.rows[cur]) == was then
+    l = cur -- still on its row (a review's second line included)
+  elseif not first and was then
     for _, n in ipairs(lnums) do
       if identity(b.rows[n]) == was then l = n; break end
     end
