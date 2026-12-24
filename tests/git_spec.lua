@@ -214,6 +214,18 @@ describe("git calls", function()
     table.sort(paths)
     assert.equal({ "new file.txt", "three.txt" }, paths)
     assert.falsy(text:find(".purr", 1, true))
+    -- the async variants answer the same, without blocking
+    local got = {}
+    git.changed_paths_async(dir, "HEAD", nil, function(p) got.wt = p end)
+    git.changed_paths_async(dir, "HEAD~1", "HEAD", function(p) got.revs = p end)
+    git.changed_paths_async(dir, "nope", nil, function(p, err) got.bad = { p, err } end)
+    git.dirty_async(dir, function(d) got.dirty = d end)
+    assert.truthy(vim.wait(5000, function() return got.wt and got.revs and got.bad and got.dirty ~= nil end))
+    assert.equal(git.changed_paths(dir, "HEAD"), got.wt)
+    assert.equal({ "three.txt", "two.txt" }, got.revs)
+    assert.equal(nil, got.bad[1])
+    assert.matches("^git diff", got.bad[2])
+    assert.equal(true, got.dirty)
     vim.fn.delete(dir .. "/new file.txt")
     vim.fn.delete(dir .. "/three.txt")
     assert.truthy(git.dirty(dir)) -- a deletion

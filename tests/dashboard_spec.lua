@@ -63,6 +63,11 @@ describe("dashboard.build", function()
     assert.equal(4 + 26 + 2, vim.fn.strdisplaywidth(b.lines[7]))
   end)
 
+  it("Here while git answers: checking", function()
+    local b = dash.build({ tab = "reviews", reviews = {}, prs = { loading = true } }, { width = 72 })
+    assert.equal({ "  Here", "    checking…" }, vim.list_slice(b.lines, 3, 4))
+  end)
+
   it("the PRs loading: a spinner", function()
     local b = dash.build({ tab = "prs", reviews = {}, prs = { loading = true } }, { width = 72, frame = 1 })
     assert.equal("  ⠙ loading…", b.lines[3])
@@ -167,11 +172,20 @@ end
 local function press(keys) vim.api.nvim_feedkeys(vim.keycode(keys), "mx", false) end
 --- Wait for the PR list to land.
 local function settle() vim.wait(5000, function() return dash.state and not dash.state.data.prs.loading end) end
+--- Open the dashboard with `cmd` and wait for its git calls (Here, each review's counts and worktree status).
+local function home(cmd)
+  vim.cmd(cmd or "Purr home")
+  assert.truthy(vim.wait(5000, function() return dash.state and dash.state.pending == 0 end), "git calls pending")
+end
 
 describe(":Purr home on the demo repo", function()
   it("opens a centred float on Reviews, with the current branch's changes under Here", function()
     vim.fn.writefile({ "new" }, dir .. "/NEW.md")
     vim.cmd("Purr home")
+    assert.truthy(dash.state.pending > 0, "the float opens before git answers")
+    assert.equal("    checking…", lines()[4])
+    assert.truthy(vim.wait(5000, function() return dash.state.pending == 0 end))
+    assert.matches("uncommitted changes", vim.api.nvim_get_current_line(), "the cursor stays on the first row")
     local st = dash.state
     assert.equal(st.win, vim.api.nvim_get_current_win())
     local cfg = vim.api.nvim_win_get_config(st.win)
@@ -190,7 +204,7 @@ describe(":Purr home on the demo repo", function()
   it("<CR> on a review opens it", function()
     purr.open({ feature })
     vim.cmd("Purr close")
-    vim.cmd("Purr home")
+    home()
     on("branch feature/")
     assert.matches("0/%d+ viewed", vim.api.nvim_get_current_line())
     settle()
@@ -200,9 +214,13 @@ describe(":Purr home on the demo repo", function()
   end)
 
   it("marks the open review; dd says no on a line that isn't a review", function()
-    vim.cmd("Purr reviews")
+    home("Purr reviews")
     on("branch feature/")
     assert.matches("^  ▸ ", vim.api.nvim_get_current_line())
+    on("worktree · opened")
+    local l = vim.api.nvim_win_get_cursor(0)[1]
+    dash.render()
+    assert.equal(l, vim.api.nvim_win_get_cursor(0)[1], "a redraw keeps the cursor on a review's second line")
     on("Here")
     notes = {}
     press("dd")
@@ -215,7 +233,7 @@ describe(":Purr home on the demo repo", function()
     vim.fn.writefile({ "edited" }, wt .. "/EDITED.md")
     vim.cmd("edit " .. wt .. "/app/handlers/notebooks.py")
     vim.api.nvim_buf_set_lines(0, 0, 0, false, { "# unsaved" })
-    vim.cmd("Purr home")
+    home()
     on("branch feature/")
     assert.matches("⚠ edited · ⚠ unsaved", vim.api.nvim_get_current_line())
     answer, confirmed = 2, {}
@@ -229,14 +247,17 @@ describe(":Purr home on the demo repo", function()
   end)
 
   it("dd removes a worktree review after the confirm: closed, worktree, buffers and state gone", function()
-    vim.cmd("Purr home")
+    home()
     on("branch feature/")
     settle()
+    local prs = dash.state.data.prs
     press("dd")
     assert.equal(nil, purr.session)
     assert.equal(1, #vim.api.nvim_list_tabpages())
     assert.equal(0, vim.fn.isdirectory(dir .. "/.purr/" .. key))
     assert.falsy(git("worktree", "list"):find(key, 1, true))
+    assert.equal(prs, dash.state.data.prs, "the PR list is kept, not fetched again")
+    assert.truthy(vim.wait(5000, function() return vim.fn.isdirectory(dir .. "/.purr/.trash") == 0 end))
     for _, b in ipairs(vim.api.nvim_list_bufs()) do
       assert.falsy(vim.api.nvim_buf_get_name(b):find(wt, 1, true), vim.api.nvim_buf_get_name(b))
     end
@@ -251,7 +272,7 @@ describe(":Purr home on the demo repo", function()
       store.write_target(dir, { kind = "pr", key = "pr-" .. n, number = n, title = "PR " .. n, base = oid,
         head = oid, state = n == 32 and "open" or (n == 30 and "merged" or "closed") })
     end
-    vim.cmd("Purr home")
+    home()
     confirmed = {}
     press("D")
     assert.matches("^Remove 2 reviews of merged or closed PRs%?", confirmed[1])
@@ -267,7 +288,7 @@ describe(":Purr home on the demo repo", function()
   end)
 
   it("P lists the PRs from gh, review requested first; <CR> opens one", function()
-    vim.cmd("Purr home")
+    home()
     press("P")
     assert.equal("prs", dash.state.tab)
     settle()

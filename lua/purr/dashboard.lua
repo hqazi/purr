@@ -68,8 +68,9 @@ end
 
 --- The dashboard's lines (pure). `data`:
 ---   { tab = "reviews" | "prs", help = bool,
----     here = { { label, files, words } },
----     reviews = { { key, target, open, worktree, when, viewed, total, guide, risks = { unsaved, edited } } },
+---     here = { { label, files, words } } (nil while it is gathered),
+---     reviews = { { key, target, open, worktree, when, viewed, total, guide, risks = { unsaved, edited } } }
+---       (total and edited nil while they are gathered),
 ---     current = the open session's key, or nil,
 ---     prs = { loading = bool, err = string, groups = { { label, prs } } } }
 --- `opts` = { width, now (epoch second), frame (spinner step) }.
@@ -172,7 +173,11 @@ function M.build(data, opts)
     end
   else
     add({ { "  Here", "PurrDashTitle" } })
-    if #(data.here or {}) == 0 then add({ dim("    no changes here") }) end
+    if not data.here then
+      add({ dim("    checking…") })
+    elseif #data.here == 0 then
+      add({ dim("    no changes here") })
+    end
     for _, h in ipairs(data.here or {}) do
       add({ { "    " .. fit(h.label, labw) .. "  " }, dim(util.plural(h.files, "file")) }, { kind = "here", words = h.words })
     end
@@ -213,42 +218,64 @@ local ns = vim.api.nvim_create_namespace("purr.dashboard")
 local function purr() return require("purr") end
 local function notify(msg, level) purr().notify(msg, level) end
 
---- What :Purr would open in `top` and the current branch against the default one, when they have changes.
-local function here_rows(top)
-  local out = {}
-  if git.dirty(top) then
-    local paths = git.changed_paths(top, "HEAD")
-    if paths and #paths > 0 then table.insert(out, { label = "uncommitted changes", files = #paths, words = {} }) end
+--- What :Purr would open in `top` and the current branch against the default one, when they have changes:
+--- `cb(rows)`, on the main loop. The diffs run in the background: in a monorepo they take a while.
+local function here_rows(top, cb)
+  local slots, left = {}, 2
+  local function done()
+    left = left - 1
+    if left == 0 then cb(vim.tbl_values(slots)) end
   end
+  git.changed_paths_async(top, "HEAD", nil, function(paths)
+    if paths and #paths > 0 then slots[1] = { label = "uncommitted changes", files = #paths, words = {} } end
+    done()
+  end)
   local branch, default = git.current_branch(top), git.default_branch(top)
-  if branch and default and branch ~= default then
-    local base = git.merge_base(top, default, "HEAD")
-    local paths = base and git.changed_paths(top, base, "HEAD")
-    if paths and #paths > 0 then
-      table.insert(out, { label = branch .. " vs " .. default, files = #paths, words = { branch } })
-    end
-  end
-  return out
+  if not (branch and default and branch ~= default) then return done() end
+  git.run_async({ "merge-base", default, "HEAD" }, top, function(base)
+    if not base then return done() end
+    git.changed_paths_async(top, vim.trim(base), "HEAD", function(paths)
+      if paths and #paths > 0 then
+        slots[2] = { label = branch .. " vs " .. default, files = #paths, words = { branch } }
+      end
+      done()
+    end)
+  end)
 end
 
---- `store.reviews(home)` with what a row shows: viewed / total files, guide, risks.
-local function review_rows(home)
-  local list = store.reviews(home)
+--- `store.reviews(home)` with what a row shows. The guide and the unsaved buffers are filled in now; each
+--- review's viewed / total files and whether its worktree has edits (a `git status` there, slow in a
+--- monorepo) in the background, `on_update()` called on the main loop as each lands. Returns the list and
+--- the number of git calls started.
+local function review_rows(home, on_update)
+  local list, started = store.reviews(home), 0
   for _, e in ipairs(list) do
     local t = e.target
-    local paths = t.base and git.changed_paths(home, t.base, t.head)
-    if paths then
-      local review = store.read_review(home, e.key) or { viewed = {} }
-      local n = 0
-      for _, p in ipairs(paths) do
-        if review.viewed[p] then n = n + 1 end
-      end
-      e.total, e.viewed = #paths, n
-    end
     e.guide = vim.fn.filereadable(store.dir(home, e.key) .. "/guide.json") == 1
-    e.risks = store.risks(home, e.key)
+    e.risks = { unsaved = store.unsaved(home, e.key) }
+    if not e.worktree then e.risks.edited = false end
+    if t.base then
+      started = started + 1
+      git.changed_paths_async(home, t.base, t.head, function(paths)
+        if not paths then return on_update() end
+        local review = store.read_review(home, e.key) or { viewed = {} }
+        local n = 0
+        for _, p in ipairs(paths) do
+          if review.viewed[p] then n = n + 1 end
+        end
+        e.total, e.viewed = #paths, n
+        on_update()
+      end)
+    end
+    if e.worktree then
+      started = started + 1
+      git.dirty_async(store.worktree(home, e.key), function(dirty)
+        e.risks.edited = dirty
+        on_update()
+      end)
+    end
   end
-  return list
+  return list, started
 end
 
 local function geometry()
@@ -269,11 +296,23 @@ local function stop_timer(st)
   end
 end
 
---- Draw the open dashboard; `first` puts the cursor on the first row.
+--- What a row is, to find it again when the lines around it change.
+local function identity(row)
+  if not row then return end
+  if row.kind == "review" then return "review " .. row.entry.key end
+  if row.kind == "pr" then return "pr " .. row.number end
+  return "here " .. table.concat(row.words or {}, " ")
+end
+
+--- Draw the open dashboard; `first` puts the cursor on the first row. Otherwise the cursor stays on its row
+--- as rows land above it, or on the first row while it hasn't moved from there.
 function M.render(first)
   local st = M.state
   if not valid(st) then return end
   local width = vim.api.nvim_win_get_width(st.win)
+  local cur = vim.api.nvim_win_get_cursor(st.win)[1]
+  first = first or cur == st.auto
+  local was = identity(st.rows and st.rows[cur])
   st.data.tab = st.tab
   local b = M.build(st.data, { width = width, frame = st.frame })
   st.rows = b.rows
@@ -281,13 +320,19 @@ function M.render(first)
   vim.api.nvim_buf_set_lines(st.buf, 0, -1, false, b.lines)
   vim.bo[st.buf].modifiable = false
   util.apply_hls(st.buf, ns, b.hls)
-  local cur = vim.api.nvim_win_get_cursor(st.win)[1]
-  if first or not b.rows[cur] then
-    local lnums = vim.tbl_keys(b.rows)
-    table.sort(lnums)
-    local l = lnums[1] or math.min(cur, #b.lines)
-    if first or lnums[1] then vim.api.nvim_win_set_cursor(st.win, { l, 0 }) end
+  local lnums = vim.tbl_keys(b.rows)
+  table.sort(lnums)
+  local l
+  if not first and was and identity(b.rows[cur]) == was then
+    l = cur -- still on its row (a review's second line included)
+  elseif not first and was then
+    for _, n in ipairs(lnums) do
+      if identity(b.rows[n]) == was then l = n; break end
+    end
   end
+  if not l and (first or not b.rows[cur]) then l = lnums[1] or (first and math.min(cur, #b.lines)) end
+  if l then vim.api.nvim_win_set_cursor(st.win, { l, 0 }) end
+  st.auto = first and vim.api.nvim_win_get_cursor(st.win)[1] or nil
 end
 
 --- Start `gh pr list` for the open dashboard, with a spinner until it answers.
@@ -314,15 +359,27 @@ local function fetch_prs(st)
   end)
 end
 
---- Gather the reviews and "Here" again, and start the PR list.
-function M.refresh()
+--- Gather the reviews and "Here" again, and start the PR list (unless `keep_prs`). The git calls run in the
+--- background, each redrawing when it lands; `st.pending` counts the ones still out.
+function M.refresh(keep_prs)
   local st = M.state
   if not st then return end
   local s = purr().session
-  st.data.here = here_rows(st.home)
-  st.data.reviews = review_rows(st.home)
+  st.lgen = (st.lgen or 0) + 1
+  local gen = st.lgen
+  local function landed()
+    if M.state ~= st or st.lgen ~= gen then return end
+    st.pending = st.pending - 1
+    M.render()
+  end
+  local reviews, started = review_rows(st.home, landed)
+  st.data.reviews, st.pending = reviews, started + 1
+  here_rows(st.home, function(rows)
+    if M.state == st and st.lgen == gen then st.data.here = rows end
+    landed()
+  end)
   st.data.current = s and s.home == st.home and s.target.key or nil
-  fetch_prs(st)
+  if not keep_prs then fetch_prs(st) end
   M.render()
 end
 
@@ -365,16 +422,23 @@ end
 
 --- "pr-12 (merged): 1 unsaved buffer will be lost" for the confirms.
 local function describe(home, e)
-  local warn = store.risk_text(store.risks(home, e.key))
+  local warn = store.risk_text(store.risks(home, e.key, e.risks and e.risks.edited))
   local state = e.target.kind == "pr" and e.target.state and e.target.state ~= "open" and (" (" .. e.target.state .. ")")
   return e.key .. (state or "") .. (warn and ": " .. warn or "")
 end
 
---- After a removal the float may be gone (it was on the closed review's tab page): show it again.
-local function after_remove(st)
-  if valid(st) then return M.refresh() end
+--- After removing the reviews `keys`: drop their rows, nothing else changed. The float may be gone (it was
+--- on the closed review's tab page): show it again, with the PR list it had.
+local function after_remove(st, keys)
+  local gone = {}
+  for _, k in ipairs(keys) do gone[k] = true end
+  if valid(st) then
+    st.data.reviews = vim.tbl_filter(function(e) return not gone[e.key] end, st.data.reviews or {})
+    if gone[st.data.current] then st.data.current = nil end
+    return M.render()
+  end
   M.state = nil
-  M.open(st.tab)
+  M.open(st.tab, st.data.prs and st.data.prs.groups and st.data.prs)
 end
 
 --- dd: remove the review under the cursor, after a confirm.
@@ -382,12 +446,12 @@ function M.remove_row()
   local st, row = M.state, M.row()
   if not row or row.kind ~= "review" then return notify("dd removes a review: put the cursor on one under Reviews") end
   local e = row.entry
-  local warn = store.risk_text(store.risks(st.home, e.key))
+  local warn = store.risk_text(store.risks(st.home, e.key, e.risks and e.risks.edited))
   local msg = ("Remove the review %s (comments, chats%s)?"):format(e.key, e.worktree and ", worktree" or "")
   if vim.fn.confirm(msg .. (warn and "\n" .. warn or ""), "&Yes\n&No", 2) ~= 1 then return end
   purr().remove(st.home, e.key)
   notify("removed " .. e.key)
-  after_remove(st)
+  after_remove(st, { e.key })
 end
 
 --- D: remove every review of a merged or closed PR, after one confirm that lists them.
@@ -402,8 +466,9 @@ function M.remove_done()
   for _, e in ipairs(done) do table.insert(lines, "  " .. describe(st.home, e)) end
   if vim.fn.confirm(table.concat(lines, "\n"), "&Yes\n&No", 2) ~= 1 then return end
   for _, e in ipairs(done) do purr().remove(st.home, e.key) end
-  notify("removed " .. table.concat(vim.tbl_map(function(e) return e.key end, done), ", "))
-  after_remove(st)
+  local keys = vim.tbl_map(function(e) return e.key end, done)
+  notify("removed " .. table.concat(keys, ", "))
+  after_remove(st, keys)
 end
 
 --- g?: the keys in place of the tab, or back.
@@ -429,7 +494,8 @@ local function map(buf)
 end
 
 --- :Purr home / reviews / prs: open the dashboard on `tab` (default "reviews"), or switch to it when open.
-function M.open(tab)
+--- `prs`, a PR list already fetched, is shown instead of fetching it again.
+function M.open(tab, prs)
   tab = tab or "reviews"
   if valid(M.state) then
     vim.api.nvim_set_current_win(M.state.win)
@@ -463,7 +529,8 @@ function M.open(tab)
   end })
   map(buf)
   M.state = st
-  M.refresh()
+  st.data.prs = prs
+  M.refresh(prs ~= nil)
   M.render(true)
   return st
 end

@@ -149,14 +149,31 @@ function M.run(args, cwd, ok_codes)
   return res.stdout
 end
 
+--- `M.run` without blocking: `cb(stdout)` or `cb(nil, err)`, on the main loop.
+function M.run_async(args, cwd, cb, ok_codes)
+  local cmd = { "git", "-c", "core.quotePath=false" }
+  vim.list_extend(cmd, args)
+  local ok, err = pcall(vim.system, cmd, { cwd = cwd, text = true }, function(res)
+    vim.schedule(function()
+      if res.code ~= 0 and not (ok_codes and ok_codes[res.code]) then
+        return cb(nil, ("git %s: %s"):format(table.concat(args, " "), vim.trim(res.stderr or "")))
+      end
+      cb(res.stdout)
+    end)
+  end)
+  if not ok then vim.schedule(function() cb(nil, tostring(err)) end) end
+end
+
 local function diff_args(context)
   return { "diff", "--no-color", "--no-ext-diff", "-M", "--diff-algorithm=myers",
     "--src-prefix=a/", "--dst-prefix=b/", "--unified=" .. (context or 3) }
 end
 
+local UNTRACKED = { "ls-files", "-z", "--others", "--exclude-standard", "--", ".", ":(exclude,top).purr" }
+
 --- Untracked files (not ignored, not under .purr/), relative to the top level.
 function M.untracked(top)
-  local out, err = M.run({ "ls-files", "-z", "--others", "--exclude-standard", "--", ".", ":(exclude,top).purr" }, top)
+  local out, err = M.run(UNTRACKED, top)
   if not out then return nil, err end
   return vim.split(out, "\0", { trimempty = true })
 end
@@ -230,6 +247,23 @@ function M.changed_paths(cwd, base, head)
   return vim.list_extend(paths, untracked)
 end
 
+--- `M.changed_paths` without blocking, the diff and the untracked files at
+--- once: `cb(paths)` or `cb(nil, err)`, on the main loop.
+function M.changed_paths_async(cwd, base, head, cb)
+  local args = { "diff", "--name-only", "--no-ext-diff", "-M", base }
+  if head then table.insert(args, head) end
+  table.insert(args, "--")
+  local paths, untracked, err, left = nil, head and "" or nil, nil, head and 1 or 2
+  local function done()
+    left = left - 1
+    if left > 0 then return end
+    if err then return cb(nil, err) end
+    cb(vim.list_extend(vim.split(paths, "\n", { trimempty = true }), vim.split(untracked, "\0", { trimempty = true })))
+  end
+  M.run_async(args, cwd, function(out, e) paths, err = out, err or e; done() end)
+  if not head then M.run_async(UNTRACKED, cwd, function(out, e) untracked, err = out, err or e; done() end) end
+end
+
 --- Number of lines of `path` at `rev`, or nil if it does not exist there.
 function M.line_count(cwd, rev, path)
   local out = M.run({ "cat-file", "blob", rev .. ":" .. path }, cwd)
@@ -263,10 +297,17 @@ function M.git_path(cwd, name)
   return out and vim.trim(out), err
 end
 
+local STATUS = { "status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude,top).purr" }
+
 --- Uncommitted changes (staged, unstaged or untracked), ignoring .purr/?
 function M.dirty(top)
-  local out = M.run({ "status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude,top).purr" }, top)
+  local out = M.run(STATUS, top)
   return out ~= nil and vim.trim(out) ~= ""
+end
+
+--- `M.dirty` without blocking: `cb(bool)`, on the main loop.
+function M.dirty_async(top, cb)
+  M.run_async(STATUS, top, function(out) cb(out ~= nil and vim.trim(out) ~= "") end)
 end
 
 --- The set of `paths` marked `linguist-generated` in .gitattributes:
