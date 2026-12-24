@@ -70,6 +70,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The dashboard opens at once: "Here", each review's files viewed and its
+  `⚠ edited` mark fill in as git answers in the background, instead of
+  blocking on a `git status` in every worktree (seconds in a monorepo).
+  `dd`, `D` and `:Purr clean` move the review to `.purr/.trash/` and delete
+  its files in the background, and the dashboard no longer reloads
+  everything, the PR list included, after a removal.
 - The README is shorter: features, install and a five-step quick start from
   `:Purr home` come first; the details live in `:help purr`. The lazy.nvim
   spec maps `<leader>pr` to `:Purr home` and links the `purr` CLI into
